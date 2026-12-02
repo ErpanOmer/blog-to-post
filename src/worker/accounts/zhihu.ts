@@ -57,6 +57,8 @@ interface ZhihuImageTokenResponse {
 interface ZhihuImageDetailResponse {
 	status?: string;
 	original_hash?: string;
+	original_src?: string;
+	src?: string;
 }
 
 interface ZhihuPublishResponse {
@@ -137,15 +139,23 @@ export default class ZhihuAccountService extends AbstractAccountService {
 	}
 
 	async info(): Promise<AccountInfo> {
-		const data = await this.request<ZhihuUserInfo>(
-			"https://www.zhihu.com/api/v4/me?include=is_realname",
-			{
-				headers: {
-					cookie: this.authToken,
-					"Content-Type": "application/json",
+		let data: ZhihuUserInfo;
+		try {
+			data = await this.request<ZhihuUserInfo>(
+				"https://www.zhihu.com/api/v4/me?include=is_realname",
+				{
+					headers: {
+						cookie: this.authToken,
+						"Content-Type": "application/json",
+					},
 				},
-			},
-		);
+			);
+		} catch (error) {
+			if (error instanceof Error && error.message.startsWith("Request failed (401):")) {
+				throw new Error("知乎拒绝了账号认证（HTTP 401），请更新 Cookie 并重新验证账号。");
+			}
+			throw error;
+		}
 
 		return {
 			id: data.uid,
@@ -485,6 +495,14 @@ export default class ZhihuAccountService extends AbstractAccountService {
 		return `https://pic4.zhimg.com/${finalKey}`;
 	}
 
+	private resolveReadyImageUrl(image: ZhihuImageDetailResponse, mimeType?: string): string | undefined {
+		for (const source of [image.original_src, image.src]) {
+			const url = this.normalizeImageUrl(source ?? "");
+			if (url && this.isZhihuHostedImage(url)) return url;
+		}
+		return image.original_hash ? this.buildZhihuImageUrl(image.original_hash, mimeType) : undefined;
+	}
+
 	private async hmacSha1Base64(key: string, message: string): Promise<string> {
 		const encoder = new TextEncoder();
 		const keyData = encoder.encode(key);
@@ -555,8 +573,8 @@ export default class ZhihuAccountService extends AbstractAccountService {
 		if (uploadFile.state === 1 && uploadFile.image_id) {
 			try {
 				const readyImage = await this.waitForImageReady(uploadFile.image_id);
-				if (readyImage.original_hash) {
-					const reusedUrl = this.buildZhihuImageUrl(readyImage.original_hash, blob.type);
+				const reusedUrl = this.resolveReadyImageUrl(readyImage, blob.type);
+				if (reusedUrl) {
 					await this.tracePublish({
 						stage: "zhihu_upload_blob_reused",
 						message: "Zhihu image hash already exists",
@@ -603,15 +621,33 @@ export default class ZhihuAccountService extends AbstractAccountService {
 		});
 
 		if (uploadFile.image_id) {
+			let imageId = uploadFile.image_id;
 			try {
-				const readyImage = await this.waitForImageReady(uploadFile.image_id);
-				if (readyImage.original_hash) {
-					const uploadedUrl = this.buildZhihuImageUrl(readyImage.original_hash, blob.type);
+				const refreshed = await this.requestImageUploadToken(imageHash);
+				if (refreshed.upload_file?.state === 1 && refreshed.upload_file.image_id) {
+					imageId = refreshed.upload_file.image_id;
+					await this.tracePublish({
+						stage: "zhihu_upload_blob_refresh",
+						message: "Resolved uploaded Zhihu image by hash",
+						metadata: { imageId },
+					});
+				}
+			} catch {
+				await this.tracePublish({
+					stage: "zhihu_upload_blob_refresh_failed",
+					level: "warn",
+					message: "Could not refresh Zhihu image by hash; checking original image ID",
+				});
+			}
+			try {
+				const readyImage = await this.waitForImageReady(imageId);
+				const uploadedUrl = this.resolveReadyImageUrl(readyImage, blob.type);
+				if (uploadedUrl) {
 					await this.tracePublish({
 						stage: "zhihu_upload_blob_done",
 						message: "Zhihu binary upload completed",
 						metadata: {
-							imageId: uploadFile.image_id,
+							imageId,
 							uploadedUrl,
 						},
 					});
@@ -865,6 +901,7 @@ export default class ZhihuAccountService extends AbstractAccountService {
 				},
 			});
 
+			await this.info();
 			const htmlContent = await this.resolveArticleHtml(article);
 			const titleImage = await this.resolveTitleImage(article);
 
