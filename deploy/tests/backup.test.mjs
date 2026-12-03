@@ -456,3 +456,39 @@ test('D1BackupStore deleteVersion and clearAll free chunks while preserving unre
     db.close();
   }
 });
+
+test('D1BackupStore probe is strictly read-only on empty DB and lists versions on initialized DB', async () => {
+  const db = new DatabaseSync(':memory:');
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const commands = body.batch ?? [body];
+    if (body.batch) db.exec('BEGIN');
+    try {
+      const result = commands.map(({ sql, params = [] }) => ({ success: true, results: db.prepare(sql).all(...params), meta: { size_after: 2048 } }));
+      if (body.batch) db.exec('COMMIT');
+      return new Response(JSON.stringify({ success: true, result }), { status: 200 });
+    } catch (error) {
+      if (body.batch) db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const store = new D1BackupStore({ accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token', fetchImpl });
+  try {
+    const emptyProbe = await store.probe();
+    assert.equal(emptyProbe.initialized, false);
+    assert.deepEqual(emptyProbe.versions, []);
+    // Must not have created any btp_backup_* tables
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name GLOB 'btp_backup_*'").get().n, 0);
+
+    await store.initialize();
+    const v1 = await store.createVersion({ kind: 'daily', capturedAt: 1000, manifest: { format: 1, parts: 1, sqliteBytes: 123 }, parts: [Buffer.from('hello')] });
+    await store.commitVersion(v1.id);
+    const readyProbe = await store.probe();
+    assert.equal(readyProbe.initialized, true);
+    assert.equal(readyProbe.versions.length, 1);
+    assert.equal(readyProbe.versions[0].id, v1.id);
+    assert.equal(readyProbe.versions[0].sqliteBytes, 123);
+  } finally {
+    db.close();
+  }
+});

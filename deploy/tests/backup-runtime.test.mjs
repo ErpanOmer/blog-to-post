@@ -197,3 +197,152 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
     .filter(name => name.endsWith('-wal') || name.endsWith('-shm'));
   assert.deepEqual(leakedWorkFiles, []);
 });
+
+test('one-click web bootstrap restore recovers articles, prompts, and encrypted credentials on a brand-new server with a different ENCRYPTION_KEY', { timeout: 150000 }, async (t) => {
+  const fixture = path.join(root, 'deployment-artifacts', `backup-bootstrap-${Date.now()}`);
+  mkdirSync(fixture, { recursive: true });
+  for (const file of ['deploy/runtime', 'migrations', 'src/worker/schema.sql', 'dist/client', 'dist/blog_to_post/index.js', 'dist/blog_to_post/wrangler.json']) {
+    const destination = path.join(fixture, file);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    cpSync(path.join(root, file), destination, { recursive: true });
+  }
+  const cloud = new DatabaseSync(':memory:');
+  const cloudServer = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const commands = body.batch ?? [body];
+      if (body.batch) cloud.exec('BEGIN');
+      try {
+        const result = commands.map(({ sql, params = [] }) => ({ success: true, results: cloud.prepare(sql).all(...params), meta: { size_after: 4096 } }));
+        if (body.batch) cloud.exec('COMMIT');
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: true, result }));
+      } catch (error) {
+        if (body.batch) cloud.exec('ROLLBACK');
+        throw error;
+      }
+    } catch {
+      response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false, errors: [{ code: 1000 }] }));
+    }
+  });
+  await new Promise(resolve => cloudServer.listen(0, '127.0.0.1', resolve));
+  const cloudPort = cloudServer.address().port;
+  const preload = path.join(fixture, 'mock-cloud.mjs');
+  writeFileSync(preload, `const original = globalThis.fetch; globalThis.fetch = (input, options) => String(input).startsWith('https://api.cloudflare.com/client/v4/accounts/') ? original('http://127.0.0.1:${cloudPort}/query', options) : original(input, options);`);
+
+  const activeChildren = [];
+  async function stopChild(child) {
+    if (!child || child.exitCode !== null) return;
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+    else child.kill('SIGTERM');
+    await exited;
+  }
+  t.after(async () => {
+    for (const child of activeChildren) await stopChild(child);
+    await new Promise(resolve => cloudServer.close(resolve));
+    cloud.close();
+  });
+
+  async function launchServer({ port, dataDir, encryptionKey }) {
+    const env = { ...process.env, ENCRYPTION_KEY: encryptionKey, ENVIRONMENT: 'production', DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1', DISABLE_SCHEDULED: 'true' };
+    const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, 'deploy/runtime/server.mjs'], { cwd: fixture, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    activeChildren.push(child);
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    for (let attempt = 0; attempt < 120 && !output.includes('Blog-to-Post ready'); attempt++) {
+      if (child.exitCode !== null) throw new Error(output);
+      await delay(100);
+    }
+    assert.match(output, /Blog-to-Post ready/);
+    const base = `http://127.0.0.1:${port}`;
+    async function request(url, method = 'GET', body) {
+      const response = await fetch(base + url, {
+        method,
+        headers: { 'Content-Type': 'application/json', Origin: `https://127.0.0.1:${port}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const result = await response.json();
+      assert.ok(response.ok, `${method} ${url}: ${JSON.stringify(result)}`);
+      return result;
+    }
+    async function waitFor(predicate, label) {
+      for (let attempt = 0; attempt < 300; attempt++) {
+        if (child.exitCode !== null) throw new Error(output);
+        try {
+          const status = await request('/api/backup/status');
+          if (status.lastError) throw new Error(status.lastError);
+          if (predicate(status)) return status;
+        } catch (error) {
+          if (!String(error.message).includes('fetch failed')) throw error;
+        }
+        await delay(200);
+      }
+      throw new Error(`Timed out waiting for ${label}: ${output}`);
+    }
+    return { child, request, waitFor };
+  }
+
+  const creds = { accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token' };
+
+  // 1. Server A (ENCRYPTION_KEY = aa..aa): create data and back up to cloud.
+  const serverA = await launchServer({ port: 18478, dataDir: path.join(fixture, 'data-a'), encryptionKey: 'aa'.repeat(32) });
+  const createdArticle = await serverA.request('/api/articles', 'POST', { title: '异机一键恢复测试', content: '来自旧服务器的数据' });
+  await serverA.request('/api/ai/prompts/title', 'PUT', { template: '旧服务器提示词' });
+  await serverA.request('/api/ai/providers', 'POST', {
+    name: 'TestProvider',
+    protocol: 'openai-compatible',
+    baseUrl: 'https://api.example.com/v1',
+    apiKey: 'sk-old-server-secret-key',
+    defaultModel: 'gpt-test',
+    enabled: true,
+  });
+  await serverA.request('/api/backup/configure', 'POST', creds);
+  await serverA.waitFor(status => status.lastSuccess && !status.running && !status.pending, 'server A initial backup');
+  await stopChild(serverA.child);
+
+  // 2. Server B (brand-new empty DATA_DIR, DIFFERENT ENCRYPTION_KEY = bb..bb).
+  const dataB = path.join(fixture, 'data-b');
+  const serverB = await launchServer({ port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
+  assert.equal((await serverB.request('/api/articles')).length, 0);
+  assert.equal((await serverB.request('/api/backup/status')).configured, false);
+
+  // Discover existing cloud backups read-only.
+  const discovered = await serverB.request('/api/backup/discover', 'POST', creds);
+  assert.equal(discovered.initialized, true);
+  assert.equal(discovered.versions.length >= 1, true);
+  assert.equal(discovered.versions[0].summary?.counts?.articles, 1);
+
+  // One-click bootstrap restore from cloud.
+  const started = await serverB.request('/api/backup/bootstrap-restore', 'POST', { ...creds, versionId: discovered.versions[0].id });
+  assert.equal(started.accepted, true);
+  const restoredStatus = await serverB.waitFor(
+    status => status.lastRestore?.versionId === discovered.versions[0].id && !status.running,
+    'server B bootstrap restore',
+  );
+  assert.equal(restoredStatus.configured, true);
+  assert.equal(restoredStatus.pending, false);
+
+  // Verify restored articles, prompts, and AI provider profile.
+  assert.equal((await serverB.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
+  assert.equal((await serverB.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
+  const providers = await serverB.request('/api/ai/providers');
+  assert.equal(providers.some(p => p.name === 'TestProvider' && p.hasApiKey), true);
+
+  // Verify idle stability after restoring latest (no redundant upload loop).
+  await delay(6500);
+  const idleB = await serverB.request('/api/backup/status');
+  assert.equal(idleB.running, false);
+  assert.equal(idleB.pending, false);
+  assert.equal(idleB.lastSuccess, restoredStatus.lastSuccess);
+
+  // 3. Restart Server B (still with ENCRYPTION_KEY = bb..bb) and confirm everything survives restart.
+  await stopChild(serverB.child);
+  const serverB2 = await launchServer({ port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
+  assert.equal((await serverB2.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
+  assert.equal((await serverB2.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
+  assert.equal((await serverB2.request('/api/backup/status')).configured, true);
+  assert.equal((await serverB2.request('/api/backup/status')).pending, false);
+});

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
 	Cloud,
+	CloudDownload,
 	Database,
 	FileText,
 	HardDrive,
@@ -8,6 +9,7 @@ import {
 	Play,
 	RefreshCw,
 	RotateCcw,
+	Search,
 	ShieldCheck,
 	SlidersHorizontal,
 	Trash2,
@@ -22,9 +24,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
+	bootstrapRestoreBackup,
 	clearCloudBackups,
 	configureBackup,
 	deleteBackupVersion,
+	discoverCloudBackups,
 	getBackupOverview,
 	getBackupStatus,
 	getBackupVersions,
@@ -33,6 +37,7 @@ import {
 	setBackupPaused,
 	updateBackupScopes,
 	verifyBackup,
+	type BackupDiscoverResult,
 	type BackupOverview,
 	type BackupScopeKey,
 	type BackupScopes,
@@ -141,6 +146,10 @@ export function BackupSettingsPanel() {
 	const [restoreVersion, setRestoreVersion] = useState<BackupVersion | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<BackupVersion | null>(null);
 	const [clearMode, setClearMode] = useState<"clear_only" | "rebuild" | null>(null);
+	const [discovering, setDiscovering] = useState(false);
+	const [discovered, setDiscovered] = useState<BackupDiscoverResult | null>(null);
+	const [bootstrapTarget, setBootstrapTarget] = useState<BackupVersion | null>(null);
+	const pendingBootstrapRef = useRef<string | null>(null);
 	const versionsSyncKeyRef = useRef<string | null>(null);
 	const scopesDirtyRef = useRef(false);
 
@@ -183,6 +192,15 @@ export function BackupSettingsPanel() {
 			}
 			const syncKey = versionsSyncKey(next);
 			const changed = versionsSyncKeyRef.current !== syncKey;
+			if (pendingBootstrapRef.current && !next.running) {
+				if (next.lastRestore?.versionId === pendingBootstrapRef.current) {
+					pendingBootstrapRef.current = null;
+					toast.success("云端数据已恢复完成！全部文章、账号与配置已生效");
+					void loadOverview();
+				} else if (next.lastError) {
+					pendingBootstrapRef.current = null;
+				}
+			}
 			if (forceAll || changed) {
 				void loadOverview();
 			}
@@ -295,6 +313,58 @@ export function BackupSettingsPanel() {
 		}
 	};
 
+	const discoverCloud = useCallback(async () => {
+		const trimmedAccount = accountId.trim();
+		const trimmedDatabase = databaseId.trim();
+		const trimmedToken = token.trim();
+		if (!trimmedAccount || !trimmedDatabase || (!trimmedToken && !status?.configured)) {
+			toast.error("请先填写 Cloudflare 账号 ID、D1 数据库 ID 与 API Token");
+			return;
+		}
+		setDiscovering(true);
+		try {
+			const result = await discoverCloudBackups({
+				accountId: trimmedAccount,
+				databaseId: trimmedDatabase,
+				token: trimmedToken || undefined,
+			});
+			setDiscovered(result);
+			if (result.versions.length > 0) {
+				toast.success(`检测到云端已有 ${result.versions.length} 个可用备份，可直接一键拉取恢复`);
+			} else {
+				toast.info("该云端 D1 尚无备份记录，可直接保存为新备份目标");
+			}
+		} catch (cause) {
+			toast.error(cause instanceof Error ? cause.message : "查询云端备份失败");
+		} finally {
+			setDiscovering(false);
+		}
+	}, [accountId, databaseId, status?.configured, token]);
+
+	const confirmBootstrapRestore = async () => {
+		if (!bootstrapTarget) return;
+		setBusy(true);
+		try {
+			const result = await bootstrapRestoreBackup({
+				accountId: (discovered?.accountId ?? accountId).trim(),
+				databaseId: (discovered?.databaseId ?? databaseId).trim(),
+				token: token.trim() || undefined,
+				versionId: bootstrapTarget.id,
+			});
+			pendingBootstrapRef.current = result.versionId;
+			setStatus(result.status);
+			setBootstrapTarget(null);
+			setDiscovered(null);
+			setToken("");
+			toast.success("已开始从云端拉取并恢复数据，请留意进度条");
+			await refresh(false);
+		} catch (cause) {
+			toast.error(cause instanceof Error ? cause.message : "启动一键恢复失败");
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const configure = async (event: FormEvent) => {
 		event.preventDefault();
 		setBusy(true);
@@ -302,10 +372,17 @@ export function BackupSettingsPanel() {
 			const result = await configureBackup({ accountId: accountId.trim(), databaseId: databaseId.trim(), token: token.trim() || undefined });
 			setStatus(result);
 			setToken("");
+			setDiscovered(null);
 			versionsSyncKeyRef.current = versionsSyncKey(result);
 			toast.success("备份配置已保存，即将开始后台同步");
 			void Promise.all([loadVersions(), loadOverview()]);
-		} catch (cause) { toast.error(cause instanceof Error ? cause.message : "保存备份配置失败"); }
+		} catch (cause) {
+			const message = cause instanceof Error ? cause.message : "保存备份配置失败";
+			toast.error(message);
+			if (!status?.configured && message.includes("云端已有备份")) {
+				void discoverCloud();
+			}
+		}
 		finally { setBusy(false); }
 	};
 
@@ -396,6 +473,163 @@ export function BackupSettingsPanel() {
 		: 0;
 
 	const restoreExcluded = excludedScopeLabels(restoreVersion?.scopes ?? restoreVersion?.summary?.scopes);
+	const bootstrapExcluded = excludedScopeLabels(bootstrapTarget?.scopes ?? bootstrapTarget?.summary?.scopes);
+
+	const cloudConnectCard = (
+		<Card className="border-design-border bg-white">
+			<CardHeader className="pb-3">
+				<CardTitle className="flex items-center gap-2 text-base">
+					<CloudDownload className="h-4 w-4 text-design-textSecondary" />
+					{status?.configured ? "Cloudflare 备份配置与跨库拉取" : "连接 Cloudflare D1 / 新机一键恢复"}
+				</CardTitle>
+				<CardDescription>
+					{status?.configured
+						? "Token 使用服务端密钥加密保存，不会回传浏览器。也可输入目标 D1 信息直接查询并一键拉取恢复。"
+						: "新服务器只需输入原有的 Cloudflare 账号 ID、D1 数据库 ID 和 API Token，即可直接查询云端备份并一键拉取恢复全部文章、账号与加密密钥。"}
+				</CardDescription>
+			</CardHeader>
+			<CardContent className="space-y-4">
+				<form className="grid gap-3" onSubmit={(event) => void configure(event)}>
+					<div className="grid gap-3 md:grid-cols-2">
+						<div className="space-y-1.5">
+							<Label htmlFor="backup-account">Cloudflare 账号 ID</Label>
+							<Input
+								id="backup-account"
+								value={accountId}
+								onChange={(event) => { setAccountId(event.target.value); setDiscovered(null); }}
+								placeholder="可在 Cloudflare 账户主页查看"
+								required
+							/>
+						</div>
+						<div className="space-y-1.5">
+							<Label htmlFor="backup-database">D1 数据库 ID</Label>
+							<Input
+								id="backup-database"
+								value={databaseId}
+								onChange={(event) => { setDatabaseId(event.target.value); setDiscovered(null); }}
+								required
+							/>
+						</div>
+					</div>
+					<div className="space-y-1.5">
+						<Label htmlFor="backup-token">Cloudflare API Token</Label>
+						<Input
+							id="backup-token"
+							type="password"
+							value={token}
+							onChange={(event) => setToken(event.target.value)}
+							placeholder={status?.configured ? "留空以保留当前 Token" : "输入具有 D1 读写权限的 Token"}
+							autoComplete="off"
+							required={!status?.configured}
+						/>
+					</div>
+					<div className="flex flex-wrap items-center gap-2">
+						<Button
+							type="button"
+							size="sm"
+							variant={!status?.configured ? "default" : "outline"}
+							disabled={busy || discovering || status?.running}
+							onClick={() => void discoverCloud()}
+						>
+							<Search className="mr-1 h-3.5 w-3.5" />
+							{discovering ? "正在查询云端备份…" : "查询云端备份（一键恢复）"}
+						</Button>
+						<Button
+							type="submit"
+							size="sm"
+							variant="outline"
+							disabled={busy || discovering || status?.running}
+						>
+							{status?.configured ? "保存配置" : "保存为新备份目标"}
+						</Button>
+					</div>
+				</form>
+
+				{discovered ? (
+					<div className="rounded-lg border border-design-border bg-design-background p-4">
+						{discovered.versions.length > 0 ? (
+							<div className="space-y-3">
+								<div className="flex flex-wrap items-center justify-between gap-3">
+									<div>
+										<p className="text-sm font-medium text-design-text">
+											检测到云端 D1 共有 {discovered.versions.length} 个可用备份
+											{discovered.cloudBytes != null ? `（云端占用 ${(discovered.cloudBytes / 1_000_000).toFixed(1)} MB）` : ""}
+										</p>
+										<p className="mt-0.5 text-xs text-design-textSecondary">
+											点击一键恢复将自动下载校验数据、还原原加密密钥并接入后续自动备份，无需任何命令行操作。
+										</p>
+									</div>
+									<Button
+										size="sm"
+										disabled={busy || status?.running}
+										onClick={() => setBootstrapTarget(discovered.versions[0])}
+									>
+										<CloudDownload className="mr-1 h-3.5 w-3.5" />
+										一键恢复最新版本
+									</Button>
+								</div>
+								<div className="divide-y divide-design-border rounded-md border border-design-border bg-white">
+									{discovered.versions.map((version) => {
+										const excluded = excludedScopeLabels(version.scopes ?? version.summary?.scopes);
+										const sizeBytes = version.sqliteBytes ?? version.summary?.sqliteBytes ?? null;
+										const counts = version.summary?.counts;
+										return (
+											<div key={version.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+												<div className="min-w-0 space-y-1">
+													<div className="flex flex-wrap items-center gap-2">
+														<Badge
+															variant="outline"
+															className={
+																version.kind === "daily"
+																	? "border-emerald-200 bg-emerald-50 text-emerald-700"
+																	: "border-design-border bg-design-background text-design-textSecondary"
+															}
+														>
+															{kindLabels[version.kind] ?? version.kind}
+														</Badge>
+														<span className="text-sm font-medium tabular-nums text-design-text">
+															{formatTime(version.createdAt)}
+														</span>
+														{sizeBytes != null ? (
+															<span className="font-mono text-xs tabular-nums text-design-textSecondary">
+																{formatBytes(sizeBytes)}
+															</span>
+														) : null}
+													</div>
+													{counts ? (
+														<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-design-textSecondary">
+															<span>文章 {counts.articles} 篇</span>
+															<span>账号 {counts.accounts} 个</span>
+															<span>发布记录 {counts.publications} 条</span>
+														</div>
+													) : null}
+													{excluded.length > 0 ? (
+														<p className="text-xs text-amber-700">部分备份 · 未包含：{excluded.join("、")}</p>
+													) : null}
+												</div>
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={busy || status?.running}
+													onClick={() => setBootstrapTarget(version)}
+												>
+													拉取并恢复
+												</Button>
+											</div>
+										);
+									})}
+								</div>
+							</div>
+						) : (
+							<p className="text-xs text-design-textSecondary">
+								该 Cloudflare D1 数据库中尚无备份记录，可直接点击「保存为新备份目标」开始自动备份。
+							</p>
+						)}
+					</div>
+				) : null}
+			</CardContent>
+		</Card>
+	);
 
 	return (
 		<div className="space-y-4">
@@ -406,6 +640,8 @@ export function BackupSettingsPanel() {
 					</CardContent>
 				</Card>
 			) : null}
+
+			{!status?.configured ? cloudConnectCard : null}
 
 			{overview ? (
 				<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -821,59 +1057,22 @@ export function BackupSettingsPanel() {
 				</CardContent>
 			</Card>
 
-			<Card className="border-design-border bg-white">
-				<CardHeader className="pb-3">
-					<CardTitle className="text-base">Cloudflare 备份配置</CardTitle>
-					<CardDescription>Token 使用服务端密钥加密保存，不会回传浏览器。</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<form className="grid gap-3" onSubmit={(event) => void configure(event)}>
-						<div className="grid gap-3 md:grid-cols-2">
-							<div className="space-y-1.5">
-								<Label htmlFor="backup-account">Cloudflare 账号 ID</Label>
-								<Input
-									id="backup-account"
-									value={accountId}
-									onChange={(event) => setAccountId(event.target.value)}
-									placeholder="可在 Cloudflare 账户主页查看"
-									required
-								/>
-							</div>
-							<div className="space-y-1.5">
-								<Label htmlFor="backup-database">D1 数据库 ID</Label>
-								<Input
-									id="backup-database"
-									value={databaseId}
-									onChange={(event) => setDatabaseId(event.target.value)}
-									required
-								/>
-							</div>
-						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor="backup-token">Cloudflare API Token</Label>
-							<Input
-								id="backup-token"
-								type="password"
-								value={token}
-								onChange={(event) => setToken(event.target.value)}
-								placeholder={status?.configured ? "留空以保留当前 Token" : "输入具有 D1 写入权限的 Token"}
-								autoComplete="off"
-								required={!status?.configured}
-							/>
-						</div>
-						<div>
-							<Button
-								type="submit"
-								size="sm"
-								variant={status?.configured ? "outline" : "default"}
-								disabled={busy || status?.running}
-							>
-								保存配置
-							</Button>
-						</div>
-					</form>
-				</CardContent>
-			</Card>
+			{status?.configured ? cloudConnectCard : null}
+
+			<ConfirmDialog
+				open={Boolean(bootstrapTarget)}
+				onOpenChange={(open) => { if (!open) setBootstrapTarget(null); }}
+				title="一键拉取并恢复云端数据"
+				description={
+					bootstrapExcluded.length > 0
+						? `将从 Cloudflare D1 拉取并恢复 ${formatTime(bootstrapTarget?.createdAt)} 的备份（该版本未包含「${bootstrapExcluded.join("、")}」）。恢复过程会自动还原原加密密钥、保存当前数据本地回滚副本，并在恢复后自动续接云端同步。`
+						: `将从 Cloudflare D1 拉取并恢复 ${formatTime(bootstrapTarget?.createdAt)} 的完整备份。恢复过程会自动校验分片、还原原加密密钥（所有平台账号与 AI 密钥立即可用）、保留当前本地回滚副本，并在完成后自动续接云端同步。`
+				}
+				confirmLabel="确认一键恢复"
+				variant="destructive"
+				isLoading={busy}
+				onConfirm={() => void confirmBootstrapRestore()}
+			/>
 
 			<ConfirmDialog
 				open={Boolean(restoreVersion)}

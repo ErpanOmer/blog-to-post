@@ -110,7 +110,7 @@ export class BackupManager {
       const store = this.storeFactory(candidate);
       await store.initialize();
       if (!this.config && (await store.listVersions()).length) {
-        throw new Error('云端已有备份，请先使用灾难恢复工具恢复，避免覆盖现有备份');
+        throw new Error('云端已有备份，请点击「查询云端备份」并一键拉取恢复，避免覆盖现有备份');
       }
       await atomicWrite(this.configPath, sealLocalConfig(this.encryptionKey, candidate));
       this.config = candidate;
@@ -463,6 +463,90 @@ export class BackupManager {
       }
     })();
     try { return await this.job; } finally { this.job = null; }
+  }
+
+  async discover({ accountId, databaseId, token }) {
+    const candidate = {
+      accountId: accountId?.trim(),
+      databaseId: databaseId?.trim(),
+      token: token?.trim() || this.config?.token,
+    };
+    const store = this.storeFactory(candidate);
+    const result = await store.probe();
+    return {
+      accountId: candidate.accountId,
+      databaseId: candidate.databaseId,
+      ...result,
+    };
+  }
+
+  async bootstrapRestore({ accountId, databaseId, token, versionId }) {
+    if (this.job || this.configuring) throw new Error('备份操作进行中');
+    const candidate = {
+      accountId: accountId?.trim(),
+      databaseId: databaseId?.trim(),
+      token: token?.trim() || this.config?.token,
+    };
+    const store = this.storeFactory(candidate);
+    const probe = await store.probe();
+    if (!probe.versions.length) throw new Error('云端没有可恢复的备份');
+    const targetVersionId = versionId?.trim() || (await store.latestVersionId()) || probe.versions[0]?.id;
+    if (!targetVersionId) throw new Error('云端没有可恢复的备份');
+    const versionMeta = await store.getVersion(targetVersionId);
+
+    this.job = (async () => {
+      const destination = path.join(this.workDir, `${randomUUID()}.restore.sqlite`);
+      try {
+        this.progress = { stage: 'restoring', completed: 0, total: versionMeta.manifest.parts };
+        await mkdir(this.workDir, { recursive: true, mode: 0o700 });
+        const result = await restoreDatabaseSnapshot(store, targetVersionId, destination, {
+          onProgress: (completed, total) => { this.progress = { stage: 'restoring', completed, total }; },
+        });
+        await this.callbacks.restore({ destination, runtime: result.runtime, version: result.version });
+        await atomicWrite(this.configPath, sealLocalConfig(this.encryptionKey, candidate));
+        this.config = candidate;
+        await this.clearPendingDailyFiles();
+        const latestId = await store.latestVersionId();
+        const restoredScopes = normalizeScopes(result.version.manifest?.scopes ?? this.state.scopes);
+        this.state.scopes = restoredScopes;
+        this.state.paused = false;
+        this.state.lastError = null;
+        this.state.cloudBytes = store.sizeBytes;
+        this.state.pendingDailyCount = 0;
+        this.state.lastRestore = { versionId: targetVersionId, completedAt: Date.now() };
+        if (targetVersionId === latestId) {
+          this.state.lastSuccess = Date.now();
+          this.state.lastSnapshotAt = result.version.createdAt;
+          this.state.lastVersionId = targetVersionId;
+          this.state.lastBackupSummary = result.version.manifest?.summary ?? null;
+          if (result.version.kind === 'daily') {
+            this.state.lastDaily = chinaDate(result.version.createdAt);
+            this.state.lastCapturedDaily = this.state.lastDaily;
+          }
+          const fp = this.watcher ? databaseFingerprint(this.watcher, restoredScopes) : null;
+          this.lastFingerprint = fp;
+          this.state.lastFingerprint = fp;
+          this.state.pending = false;
+          this.dirtyAt = null;
+        } else {
+          this.state.lastFingerprint = null;
+          this.state.pending = true;
+          this.dirtyAt = Date.now();
+        }
+        await this.saveState();
+        return { success: true, versionId: targetVersionId };
+      } catch (error) {
+        this.state.lastError = error instanceof Error ? error.message : '恢复失败';
+        await this.saveState().catch(() => {});
+        throw error;
+      } finally {
+        this.progress = null;
+        this.job = null;
+        await unlinkSqlite(destination);
+      }
+    })();
+    this.job.catch(() => {});
+    return { accepted: true, versionId: targetVersionId, status: this.status() };
   }
 
   start() {

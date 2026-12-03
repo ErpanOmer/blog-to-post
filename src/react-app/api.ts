@@ -144,8 +144,26 @@ export async function getBackupVersions(): Promise<BackupVersion[]> {
 	return parseJson<BackupVersion[]>(await fetch("/api/backup/versions", { cache: "no-store" }));
 }
 
+export interface BackupDiscoverResult {
+	accountId: string;
+	databaseId: string;
+	initialized: boolean;
+	versions: BackupVersion[];
+	cloudBytes: number | null;
+}
+
 export async function configureBackup(payload: { accountId: string; databaseId: string; token?: string }): Promise<BackupStatus> {
 	return parseJson<BackupStatus>(await fetch("/api/backup/configure", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }));
+}
+
+export async function discoverCloudBackups(payload: { accountId: string; databaseId: string; token?: string }): Promise<BackupDiscoverResult> {
+	return parseJson<BackupDiscoverResult>(await fetch("/api/backup/discover", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }));
+}
+
+export async function bootstrapRestoreBackup(payload: { accountId: string; databaseId: string; token?: string; versionId?: string }): Promise<{ accepted: boolean; versionId: string; status: BackupStatus }> {
+	return parseJson<{ accepted: boolean; versionId: string; status: BackupStatus }>(
+		await fetch("/api/backup/bootstrap-restore", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }),
+	);
 }
 
 export async function updateBackupScopes(scopes: BackupScopes): Promise<BackupStatus> {

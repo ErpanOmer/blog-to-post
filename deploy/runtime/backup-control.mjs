@@ -13,6 +13,8 @@ export function createBackupControl(manager) {
       const body = await request.json().catch(() => null);
       if (!body || typeof body !== 'object') return reply({ message: '请求内容无效' }, 400);
       if (pathname === '/configure') return reply(await manager.configure(body));
+      if (pathname === '/discover') return reply(await manager.discover(body));
+      if (pathname === '/bootstrap-restore') return reply(await manager.bootstrapRestore(body), 202);
       if (pathname === '/scopes') return reply(await manager.updateScopes(body.scopes));
       if (pathname === '/pause') return reply(await manager.setPaused(body.paused));
       if (pathname === '/delete-version') return reply(await manager.deleteVersion(body.versionId));

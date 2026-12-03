@@ -68,6 +68,23 @@ export class D1BackupStore {
     await this.request({ batch: statements.map(({ sql, params = [] }) => ({ sql, params: stringParams(params) })) });
   }
 
+  async probe() {
+    const existing = await this.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'btp_backup_*'");
+    if (!existing.length) {
+      return { initialized: false, versions: [], cloudBytes: this.sizeBytes };
+    }
+    if (!existing.some((row) => row.name === 'btp_backup_meta')) throw new Error('云端备份表名称已被其他数据使用');
+    const marker = await this.query("SELECT value FROM btp_backup_meta WHERE key = 'format'");
+    if (marker.length === 1 && marker[0].value === 'blog-to-post-encrypted-backup-v1') {
+      throw new Error('云端存在旧版加密备份，请先确认兼容后再恢复');
+    }
+    if (marker.length !== 1 || marker[0].value !== BACKUP_FORMAT) {
+      throw new Error('云端备份表格式不匹配');
+    }
+    const versions = await this.listVersions();
+    return { initialized: true, versions, cloudBytes: this.sizeBytes };
+  }
+
   async initialize() {
     const existing = await this.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'btp_backup_*'");
     if (existing.length) {
