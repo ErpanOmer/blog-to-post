@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const root = path.resolve(import.meta.dirname, '../..');
 
-test('configured backup migrates legacy stores, synchronizes changes and restores a version', { timeout: 120000 }, async (t) => {
+test('configured backup migrates legacy stores, synchronizes changes and restores a version', { timeout: 180000 }, async (t) => {
   const fixture = path.join(root, 'deployment-artifacts', `backup-integration-${Date.now()}`);
   mkdirSync(fixture, { recursive: true });
   for (const file of ['deploy/runtime', 'migrations', 'src/worker/schema.sql', 'dist/client', 'dist/blog_to_post/index.js', 'dist/blog_to_post/wrangler.json']) {
@@ -115,6 +115,11 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
   assert.equal((await request('/api/ai/prompts')).find(item => item.key === 'title').template, '迁移前提示词');
   const initialVersion = (await request('/api/backup/versions'))[0];
   assert.equal(initialVersion.kind, 'daily');
+  assert.equal(initialVersion.summary?.counts?.articles, 1);
+
+  const overview = await request('/api/backup/overview');
+  assert.equal(overview.highlights.articlesTotal, 1);
+  assert.equal(overview.categories.length, 6);
 
   // Read-only queries (which mutate Miniflare's _cf_METADATA) must NOT trigger another backup loop.
   for (let i = 0; i < 3; i++) {
@@ -139,10 +144,54 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
   assert.equal(stableAfterWrite.pending, false);
   assert.equal(stableAfterWrite.lastSuccess, afterWrite.lastSuccess);
 
+  // Update scopes to exclude task_logs and caches, verify trimmed backup syncs and records scopes.
+  await request('/api/backup/scopes', 'POST', {
+    scopes: { articles: true, accounts: true, publications: true, ai_and_settings: true, task_logs: false, caches: false },
+  });
+  const afterScopeChange = await waitFor(
+    status => status.lastSuccess > afterWrite.lastSuccess && !status.running && !status.pending,
+    'scoped backup synchronization',
+  );
+  const scopedVersions = await request('/api/backup/versions');
+  assert.equal(scopedVersions[0].scopes?.task_logs, false);
+  assert.equal(scopedVersions[0].scopes?.caches, false);
+  assert.equal(scopedVersions[0].summary?.counts?.articles, 1);
+  assert.equal(scopedVersions[0].summary?.counts?.publishTasks, 0);
+  assert.equal(afterScopeChange.scopes?.task_logs, false);
+
   await request('/api/backup/verify', 'POST', { versionId: initialVersion.id });
   await request('/api/backup/restore', 'POST', { versionId: initialVersion.id });
   await waitFor(status => status.lastRestore?.versionId === initialVersion.id && !status.running, 'restore');
   assert.equal((await request(`/api/articles/${article.id}`)).content, '原始正文');
+  const postRestore = await waitFor(status => status.lastSuccess > afterScopeChange.lastSuccess && !status.running && !status.pending, 'post-restore sync');
+  assert.ok(postRestore.lastVersionId);
+
+  // Delete one version and verify remaining list shrinks cleanly.
+  const beforeDelete = await request('/api/backup/versions');
+  assert.equal(beforeDelete.length >= 2, true);
+  const deleted = await request('/api/backup/delete-version', 'POST', { versionId: beforeDelete[beforeDelete.length - 1].id });
+  assert.equal(deleted.versions.length, beforeDelete.length - 1);
+
+  // Clear cloud backups in clear_only mode -> must pause auto-sync and NOT auto-reupload.
+  const cleared = await request('/api/backup/clear', 'POST', { mode: 'clear_only' });
+  assert.equal(cleared.versions.length, 0);
+  assert.equal(cleared.status.paused, true);
+  assert.equal((await request('/api/backup/versions')).length, 0);
+  await delay(6500);
+  const stillPaused = await request('/api/backup/status');
+  assert.equal(stillPaused.paused, true);
+  assert.equal(stillPaused.running, false);
+  assert.equal((await request('/api/backup/versions')).length, 0);
+
+  // Rebuild cloud backup with current scopes -> must unpause and produce 1 clean version.
+  await request('/api/backup/clear', 'POST', { mode: 'rebuild' });
+  const rebuilt = await waitFor(status => status.lastSuccess && !status.running && !status.pending, 'rebuilt cloud backup');
+  assert.equal(rebuilt.paused, false);
+  const rebuiltVersions = await request('/api/backup/versions');
+  assert.equal(rebuiltVersions.length, 1);
+  assert.equal(rebuiltVersions[0].scopes?.task_logs, false);
+  assert.equal(rebuiltVersions[0].scopes?.caches, false);
+
   assert.equal(cloud.prepare("SELECT count(*) AS n FROM btp_backup_versions WHERE state = 'complete'").get().n >= 1, true);
   const leakedWorkFiles = readdirSync(path.join(fixture, 'data', 'backup', 'work'))
     .filter(name => name.endsWith('-wal') || name.endsWith('-shm'));

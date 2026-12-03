@@ -33,16 +33,88 @@ const jsonHeaders = {
 	"Content-Type": "application/json",
 };
 
+export type BackupScopeKey =
+	| "articles"
+	| "accounts"
+	| "publications"
+	| "ai_and_settings"
+	| "task_logs"
+	| "caches";
+
+export type BackupScopes = Record<BackupScopeKey, boolean>;
+
+export interface BackupSnapshotSummary {
+	sqliteBytes: number;
+	scopes: BackupScopes;
+	counts: {
+		articles: number;
+		accounts: number;
+		publications: number;
+		aiProfiles: number;
+		publishTasks: number;
+		publishTaskSteps: number;
+		draftsBlobs: number;
+		cacheEntries: number;
+	};
+	categoryBytes?: Partial<Record<BackupScopeKey, number>>;
+}
+
+export interface BackupCategoryStats {
+	key: BackupScopeKey;
+	label: string;
+	description: string;
+	enabled: boolean;
+	records: number;
+	bytes: number;
+	details: Array<{ label: string; count: number; bytes?: number }>;
+	dependsOn: BackupScopeKey[];
+	recreatable: boolean;
+}
+
+export interface BackupOverview {
+	dbFileBytes: number;
+	selectedBytes: number;
+	excludedBytes: number;
+	totalRecords: number;
+	selectedRecords: number;
+	cloudBytes: number | null;
+	cloudQuotaBytes: number;
+	scopes: BackupScopes;
+	paused: boolean;
+	categories: BackupCategoryStats[];
+	highlights: {
+		articlesTotal: number;
+		articlesPublished: number;
+		articlesDraft: number;
+		accountsTotal: number;
+		accountsActive: number;
+		publicationsTotal: number;
+		publicationsSuccess: number;
+		publishTasksTotal: number;
+		publishTaskStepsTotal: number;
+		aiProfilesTotal: number;
+		aiRoutesTotal: number;
+		draftsBlobsTotal: number;
+		cacheEntriesTotal: number;
+	};
+	articleStatusBreakdown: Array<{ status: string; label: string; count: number }>;
+	platformAccountsBreakdown: Array<{ platform: string; total: number; active: number }>;
+	lastBackupSummary: BackupSnapshotSummary | null;
+}
+
 export interface BackupStatus {
 	configured: boolean;
 	accountId: string | null;
 	databaseId: string | null;
 	running: boolean;
 	pending: boolean;
+	paused?: boolean;
+	scopes?: BackupScopes;
 	lastSuccess: number | null;
 	lastSnapshotAt?: number | null;
 	lastVersionId?: string | null;
 	lastFingerprint?: string | null;
+	lastBackupSummary?: BackupSnapshotSummary | null;
 	lastDaily: string | null;
 	lastError: string | null;
 	cloudBytes?: number | null;
@@ -54,10 +126,18 @@ export interface BackupVersion {
 	id: string;
 	kind: "realtime" | "daily" | "manual";
 	createdAt: number;
+	parts?: number;
+	sqliteBytes?: number | null;
+	scopes?: BackupScopes | null;
+	summary?: BackupSnapshotSummary | null;
 }
 
 export async function getBackupStatus(): Promise<BackupStatus> {
 	return parseJson<BackupStatus>(await fetch("/api/backup/status", { cache: "no-store" }));
+}
+
+export async function getBackupOverview(): Promise<BackupOverview> {
+	return parseJson<BackupOverview>(await fetch("/api/backup/overview", { cache: "no-store" }));
 }
 
 export async function getBackupVersions(): Promise<BackupVersion[]> {
@@ -66,6 +146,14 @@ export async function getBackupVersions(): Promise<BackupVersion[]> {
 
 export async function configureBackup(payload: { accountId: string; databaseId: string; token?: string }): Promise<BackupStatus> {
 	return parseJson<BackupStatus>(await fetch("/api/backup/configure", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }));
+}
+
+export async function updateBackupScopes(scopes: BackupScopes): Promise<BackupStatus> {
+	return parseJson<BackupStatus>(await fetch("/api/backup/scopes", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ scopes }) }));
+}
+
+export async function setBackupPaused(paused: boolean): Promise<BackupStatus> {
+	return parseJson<BackupStatus>(await fetch("/api/backup/pause", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ paused }) }));
 }
 
 export async function runBackup(): Promise<void> {
@@ -78,6 +166,18 @@ export async function verifyBackup(versionId: string): Promise<void> {
 
 export async function restoreBackup(versionId: string): Promise<void> {
 	await parseJson(await fetch("/api/backup/restore", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ versionId }) }));
+}
+
+export async function deleteBackupVersion(versionId: string): Promise<{ status: BackupStatus; versions: BackupVersion[] }> {
+	return parseJson<{ status: BackupStatus; versions: BackupVersion[] }>(
+		await fetch("/api/backup/delete-version", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ versionId }) }),
+	);
+}
+
+export async function clearCloudBackups(mode: "clear_only" | "rebuild"): Promise<{ accepted?: boolean; status: BackupStatus; versions?: BackupVersion[] }> {
+	return parseJson<{ accepted?: boolean; status: BackupStatus; versions?: BackupVersion[] }>(
+		await fetch("/api/backup/clear", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ mode }) }),
+	);
 }
 
 export async function getArticle(id: string): Promise<Article> {

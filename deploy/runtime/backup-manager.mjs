@@ -6,6 +6,7 @@ import { createDatabaseSnapshot, databaseFingerprint, restoreDatabaseSnapshot, s
 import { openLocalConfig, sealLocalConfig } from './backup-crypto.mjs';
 import { D1BackupStore } from './backup-d1.mjs';
 import { ENV_KEYS } from './backup-runtime-env.mjs';
+import { DEFAULT_BACKUP_SCOPES, hasAnyEnabledScope, inspectDatabaseOverview, normalizeScopes } from './backup-scopes.mjs';
 
 async function atomicWrite(file, contents) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -38,7 +39,15 @@ export class BackupManager {
     this.callbacks = callbacks;
     this.storeFactory = storeFactory;
     this.config = null;
-    this.state = { lastSuccess: null, lastDaily: null, pending: false, lastError: null };
+    this.state = {
+      lastSuccess: null,
+      lastDaily: null,
+      pending: false,
+      lastError: null,
+      scopes: { ...DEFAULT_BACKUP_SCOPES },
+      paused: false,
+      lastBackupSummary: null,
+    };
     this.job = null;
     this.configuring = false;
     this.watcher = null;
@@ -113,6 +122,10 @@ export class BackupManager {
     } finally { this.configuring = false; }
   }
 
+  scopes() {
+    return normalizeScopes(this.state.scopes);
+  }
+
   status() {
     return {
       configured: Boolean(this.config),
@@ -121,8 +134,128 @@ export class BackupManager {
       running: Boolean(this.job),
       progress: this.progress ?? null,
       ...this.state,
+      scopes: this.scopes(),
+      paused: Boolean(this.state.paused),
+      lastBackupSummary: this.state.lastBackupSummary ?? null,
       pending: Boolean(this.state.pending || this.state.pendingDailyCount),
     };
+  }
+
+  overview() {
+    return inspectDatabaseOverview(this.dbPath, {
+      scopes: this.scopes(),
+      paused: Boolean(this.state.paused),
+      cloudBytes: this.state.cloudBytes ?? null,
+      lastBackupSummary: this.state.lastBackupSummary ?? null,
+    });
+  }
+
+  async updateScopes(rawScopes) {
+    if (this.job || this.configuring) throw new Error('备份操作进行中');
+    const next = normalizeScopes(rawScopes);
+    if (!hasAnyEnabledScope(next)) {
+      throw new Error('请至少保留一项需要备份的数据，如无需备份请使用清空功能');
+    }
+    this.state.scopes = next;
+    if (this.watcher) {
+      this.lastFingerprint = databaseFingerprint(this.watcher, next);
+    }
+    if (this.config && !this.state.paused && (!this.state.lastFingerprint || this.lastFingerprint !== this.state.lastFingerprint)) {
+      this.state.pending = true;
+      this.dirtyAt = Date.now();
+    }
+    await this.saveState();
+    return this.status();
+  }
+
+  async setPaused(paused) {
+    if (this.job || this.configuring) throw new Error('备份操作进行中');
+    const next = Boolean(paused);
+    this.state.paused = next;
+    if (next) {
+      this.dirtyAt = null;
+    } else if (this.config) {
+      if (this.watcher) this.lastFingerprint = databaseFingerprint(this.watcher, this.scopes());
+      if (!this.state.lastFingerprint || this.lastFingerprint !== this.state.lastFingerprint) {
+        this.state.pending = true;
+        this.dirtyAt = Date.now();
+      }
+    }
+    await this.saveState();
+    return this.status();
+  }
+
+  async deleteVersion(versionId) {
+    if (this.job || this.configuring) throw new Error('备份操作进行中');
+    const store = this.store();
+    await store.deleteVersion(versionId);
+    this.state.cloudBytes = store.sizeBytes;
+    const remaining = await store.listVersions();
+    if (this.state.lastVersionId === versionId) {
+      const latest = remaining[0] ?? null;
+      if (latest) {
+        this.state.lastVersionId = latest.id;
+        this.state.lastSnapshotAt = latest.createdAt;
+        this.state.lastBackupSummary = latest.summary ?? null;
+      } else {
+        this.state.lastVersionId = null;
+        this.state.lastSnapshotAt = null;
+        this.state.lastSuccess = null;
+        this.state.lastDaily = null;
+        this.state.lastCapturedDaily = null;
+        this.state.lastFingerprint = null;
+        this.state.lastBackupSummary = null;
+      }
+    }
+    await this.saveState();
+    return { status: this.status(), versions: remaining };
+  }
+
+  async clearPendingDailyFiles() {
+    const pendingNames = await this.pendingDailySnapshots();
+    for (const name of pendingNames) {
+      const metadataPath = path.join(this.dailyDir, name);
+      try {
+        const pending = await this.loadPendingDaily(name);
+        await unlinkSqlite(pending.snapshot.snapshotPath);
+      } catch {}
+      await unlink(metadataPath).catch(() => {});
+    }
+  }
+
+  async clearCloud({ mode = 'clear_only' } = {}) {
+    if (mode !== 'clear_only' && mode !== 'rebuild') throw new Error('无效的清空模式');
+    if (this.job || this.configuring) throw new Error('备份操作进行中');
+    if (mode === 'rebuild' && !hasAnyEnabledScope(this.scopes())) {
+      throw new Error('请至少保留一项需要备份的数据');
+    }
+    const store = this.store();
+    await store.initialize();
+    await store.clearAll();
+    await this.clearPendingDailyFiles();
+    this.state.lastSuccess = null;
+    this.state.lastSnapshotAt = null;
+    this.state.lastVersionId = null;
+    this.state.lastDaily = null;
+    this.state.lastCapturedDaily = null;
+    this.state.lastFingerprint = null;
+    this.state.lastBackupSummary = null;
+    this.state.lastError = null;
+    this.state.pendingDailyCount = 0;
+    this.state.cloudBytes = store.sizeBytes;
+    if (mode === 'clear_only') {
+      this.state.paused = true;
+      this.state.pending = false;
+      this.dirtyAt = null;
+      await this.saveState();
+      return { status: this.status(), versions: [] };
+    }
+    this.state.paused = false;
+    this.state.pending = true;
+    this.dirtyAt = null;
+    await this.saveState();
+    this.run('daily').catch(() => { this.dirtyAt = Date.now(); this.retryAfter = Date.now() + 30000; });
+    return { accepted: true, status: this.status() };
   }
 
   async listVersions() {
@@ -141,7 +274,7 @@ export class BackupManager {
 
   async uploadAndVerify(dbPath, kind, pending = null) {
     const store = this.store();
-    const snapshot = pending?.snapshot ?? await createDatabaseSnapshot(dbPath, this.workDir, this.runtimeSnapshot());
+    const snapshot = pending?.snapshot ?? await createDatabaseSnapshot(dbPath, this.workDir, this.runtimeSnapshot(), this.scopes());
     const verifyPath = path.join(this.workDir, `${randomUUID()}.verify.sqlite`);
     let completed = false;
     try {
@@ -165,6 +298,7 @@ export class BackupManager {
       if (!this.state.lastSnapshotAt || version.createdAt >= this.state.lastSnapshotAt) {
         this.state.lastSnapshotAt = version.createdAt;
         this.state.lastVersionId = version.id;
+        if (snapshot.summary) this.state.lastBackupSummary = snapshot.summary;
         if (snapshot.fingerprint) {
           this.state.lastFingerprint = snapshot.fingerprint;
           if (!pending && this.lastFingerprint === snapshot.fingerprint) {
@@ -210,7 +344,7 @@ export class BackupManager {
       this.state.lastCapturedDaily = day;
       return;
     }
-    const snapshot = await createDatabaseSnapshot(this.dbPath, this.workDir, this.runtimeSnapshot());
+    const snapshot = await createDatabaseSnapshot(this.dbPath, this.workDir, this.runtimeSnapshot(), this.scopes());
     try {
       const metadata = {
         capturedAt: Date.now(),
@@ -218,6 +352,7 @@ export class BackupManager {
         header: snapshot.header.toString('base64'),
         manifest: snapshot.manifest,
         fingerprint: snapshot.fingerprint,
+        summary: snapshot.summary ?? null,
       };
       await atomicWrite(metadataPath, sealLocalConfig(this.encryptionKey, metadata));
       this.state.lastCapturedDaily = day;
@@ -243,12 +378,16 @@ export class BackupManager {
         header: Buffer.from(metadata.header, 'base64'),
         manifest: metadata.manifest,
         fingerprint: metadata.fingerprint ?? null,
+        summary: metadata.summary ?? null,
       },
     };
   }
 
   async run(kind = 'manual', pending = null) {
     if (!this.config) throw new Error('请先配置 Cloudflare 备份');
+    if (!pending && !hasAnyEnabledScope(this.scopes())) {
+      throw new Error('请至少保留一项需要备份的数据，或使用清空云端备份功能');
+    }
     if (this.job) return this.job;
     this.job = (async () => {
       try {
@@ -331,8 +470,8 @@ export class BackupManager {
     this.watcher = new DatabaseSync(this.dbPath, { readOnly: true });
     this.watcher.exec('PRAGMA busy_timeout = 5000');
     this.lastVersion = this.watcher.prepare('PRAGMA data_version').get().data_version;
-    this.lastFingerprint = databaseFingerprint(this.watcher);
-    if (this.config && !this.job) {
+    this.lastFingerprint = databaseFingerprint(this.watcher, this.scopes());
+    if (this.config && !this.job && !this.state.paused) {
       if (!this.state.lastFingerprint || this.state.lastFingerprint !== this.lastFingerprint) {
         this.state.pending = true;
         this.dirtyAt ??= Date.now();
@@ -342,12 +481,12 @@ export class BackupManager {
       }
     }
     this.timer = setInterval(async () => {
-      if (this.ticking || !this.config || this.callbacks.isMaintenance()) return;
+      if (this.ticking || !this.config || this.state.paused || this.callbacks.isMaintenance()) return;
       this.ticking = true;
       try {
         const version = this.watcher.prepare('PRAGMA data_version').get().data_version;
         if (version !== this.lastVersion) {
-          const fingerprint = databaseFingerprint(this.watcher);
+          const fingerprint = databaseFingerprint(this.watcher, this.scopes());
           this.lastVersion = version;
           if (fingerprint !== this.lastFingerprint) {
             this.lastFingerprint = fingerprint;

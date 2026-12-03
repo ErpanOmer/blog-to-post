@@ -134,8 +134,44 @@ export class D1BackupStore {
   }
 
   async listVersions() {
-    const rows = await this.query("SELECT id, kind, created_at FROM btp_backup_versions WHERE state = 'complete' ORDER BY created_at DESC");
-    return rows.map((row) => ({ id: row.id, kind: row.kind, createdAt: Number(row.created_at) }));
+    const rows = await this.query(
+      "SELECT id, kind, created_at, manifest FROM btp_backup_versions WHERE state = 'complete' ORDER BY created_at DESC",
+    );
+    return rows.map((row) => {
+      let manifest = null;
+      try { manifest = row.manifest ? JSON.parse(row.manifest) : null; } catch {}
+      return {
+        id: row.id,
+        kind: row.kind,
+        createdAt: Number(row.created_at),
+        parts: typeof manifest?.parts === 'number' ? manifest.parts : undefined,
+        sqliteBytes: typeof manifest?.sqliteBytes === 'number' ? manifest.sqliteBytes : null,
+        scopes: manifest?.scopes ?? null,
+        summary: manifest?.summary ?? null,
+      };
+    });
+  }
+
+  async deleteVersion(id) {
+    if (!id || typeof id !== 'string') throw new Error('备份版本标识无效');
+    const existing = await this.query('SELECT id FROM btp_backup_versions WHERE id = ?', [id]);
+    if (!existing.length) throw new Error('备份版本不存在');
+    await this.batch([
+      { sql: 'DELETE FROM btp_backup_head WHERE version_id = ?', params: [id] },
+      { sql: 'DELETE FROM btp_backup_refs WHERE version_id = ?', params: [id] },
+      { sql: 'DELETE FROM btp_backup_versions WHERE id = ?', params: [id] },
+      { sql: "INSERT OR IGNORE INTO btp_backup_head (name, version_id) SELECT 'latest', id FROM btp_backup_versions WHERE state = 'complete' ORDER BY created_at DESC LIMIT 1" },
+      { sql: 'DELETE FROM btp_backup_chunks WHERE NOT EXISTS (SELECT 1 FROM btp_backup_refs WHERE chunk_id = btp_backup_chunks.id)' },
+    ]);
+  }
+
+  async clearAll() {
+    await this.batch([
+      { sql: 'DELETE FROM btp_backup_head' },
+      { sql: 'DELETE FROM btp_backup_refs' },
+      { sql: 'DELETE FROM btp_backup_versions' },
+      { sql: 'DELETE FROM btp_backup_chunks' },
+    ]);
   }
 
   async latestVersionId() {

@@ -3,6 +3,13 @@ import { createReadStream } from 'node:fs';
 import { mkdir, open, stat, unlink } from 'node:fs/promises';
 import { DatabaseSync, backup } from 'node:sqlite';
 import path from 'node:path';
+import {
+  appStorageWhereClause,
+  inspectDatabaseSummary,
+  isTableIncludedInScopes,
+  normalizeScopes,
+  pruneSnapshotForScopes,
+} from './backup-scopes.mjs';
 
 const PART_SIZE = 192 * 1024;
 const REQUIRED_TABLES = ['articles', 'platform_accounts', 'article_publications', 'app_storage_entries', 'app_storage_chunks'];
@@ -22,8 +29,10 @@ export async function unlinkSqlite(filePath) {
   ]);
 }
 
-export function databaseFingerprint(db) {
+export function databaseFingerprint(db, rawScopes) {
+  const scopes = normalizeScopes(rawScopes);
   const hash = createHash('sha256');
+  hash.update(`SCOPES:${JSON.stringify(scopes)}\0`);
   db.exec('BEGIN');
   try {
     const defs = db.prepare(
@@ -32,9 +41,19 @@ export function databaseFingerprint(db) {
     hash.update(JSON.stringify(defs));
     for (const def of defs) {
       if (def.type !== 'table') continue;
+      if (!isTableIncludedInScopes(def.name, scopes)) continue;
       const quoted = `"${def.name.replaceAll('"', '""')}"`;
       hash.update(`\0T:${def.name}\0`);
-      const stmt = db.prepare(`SELECT * FROM ${quoted}`);
+      const info = db.prepare(`PRAGMA table_info(${quoted})`).all();
+      const primary = info
+        .filter((column) => column.pk)
+        .sort((a, b) => a.pk - b.pk)
+        .map((column) => `"${column.name.replaceAll('"', '""')}"`);
+      const orderBy = primary.length ? primary.join(', ') : 'rowid';
+      const where = (def.name === 'app_storage_entries' || def.name === 'app_storage_chunks')
+        ? ` WHERE ${appStorageWhereClause(scopes)}`
+        : '';
+      const stmt = db.prepare(`SELECT * FROM ${quoted}${where} ORDER BY ${orderBy}`);
       stmt.setReadBigInts(true);
       for (const row of stmt.iterate()) {
         for (const value of Object.values(row)) {
@@ -61,13 +80,17 @@ export function databaseFingerprint(db) {
   return hash.digest('hex');
 }
 
-export async function createDatabaseSnapshot(dbPath, workDir, runtime) {
+export async function createDatabaseSnapshot(dbPath, workDir, runtime, rawScopes) {
+  const scopes = normalizeScopes(rawScopes);
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const snapshotPath = path.join(workDir, `${randomUUID()}.sqlite`);
   const source = new DatabaseSync(dbPath, { readOnly: true });
   try { await backup(source, snapshotPath); } finally { source.close(); }
   try {
+    pruneSnapshotForScopes(snapshotPath, scopes);
+    const size = (await stat(snapshotPath)).size;
     let fingerprint;
+    let summary;
     const check = new DatabaseSync(snapshotPath, { readOnly: true });
     try {
       if (check.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('数据库快照完整性检查失败');
@@ -76,12 +99,25 @@ export async function createDatabaseSnapshot(dbPath, workDir, runtime) {
           throw new Error('数据库快照缺少必要的数据表');
         }
       }
-      fingerprint = databaseFingerprint(check);
+      fingerprint = databaseFingerprint(check, scopes);
+      summary = inspectDatabaseSummary(check, scopes, size);
     } finally { check.close(); }
-    const size = (await stat(snapshotPath)).size;
-    const header = Buffer.from(JSON.stringify({ format: 1, sqliteBytes: size, sha256: await sha256File(snapshotPath), runtime }), 'utf8');
+    const header = Buffer.from(JSON.stringify({
+      format: 1,
+      sqliteBytes: size,
+      sha256: await sha256File(snapshotPath),
+      runtime,
+      scopes,
+      summary,
+    }), 'utf8');
     if (header.length > PART_SIZE) throw new Error('恢复配置过大');
-    return { snapshotPath, header, manifest: { format: 1, parts: 1 + Math.ceil(size / PART_SIZE) }, fingerprint };
+    return {
+      snapshotPath,
+      header,
+      manifest: { format: 1, parts: 1 + Math.ceil(size / PART_SIZE), sqliteBytes: size, scopes, summary },
+      fingerprint,
+      summary,
+    };
   } catch (error) {
     await unlinkSqlite(snapshotPath);
     throw error;

@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { createDatabaseSnapshot, databaseFingerprint, restoreDatabaseSnapshot, snapshotParts, unlinkSqlite } from '../runtime/backup-archive.mjs';
+import { inspectDatabaseOverview, normalizeScopes } from '../runtime/backup-scopes.mjs';
 import { openLocalConfig, sealLocalConfig } from '../runtime/backup-crypto.mjs';
 import { D1BackupStore } from '../runtime/backup-d1.mjs';
 import { BackupManager, chinaDate } from '../runtime/backup-manager.mjs';
@@ -327,5 +328,131 @@ test('restoreDatabaseSnapshot reports monotonic progress across all parts', asyn
     cloudDb.close();
     assert.equal(path.dirname(dir), path.resolve(os.tmpdir()));
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('normalizeScopes enforces publication FK dependencies', () => {
+  assert.equal(normalizeScopes({ articles: false, publications: true }).publications, false);
+  assert.equal(normalizeScopes({ accounts: false, publications: true }).publications, false);
+  assert.equal(normalizeScopes({ articles: true, accounts: true, publications: true }).publications, true);
+  assert.equal(normalizeScopes({ task_logs: false, caches: false }).task_logs, false);
+});
+
+test('selective scopes prune excluded tables/caches, keep live and snapshot fingerprints equal, and ignore excluded writes', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'blog-scopes-test-'));
+  const sourcePath = path.join(dir, 'source.sqlite');
+  const workDir = path.join(dir, 'work');
+  const db = new DatabaseSync(sourcePath);
+  db.exec(await readFile(new URL('../../src/worker/schema.sql', import.meta.url), 'utf8'));
+  db.exec(`
+    INSERT INTO app_storage_migrations VALUES ('legacy-kv-r2-to-d1-v1', 1, '{}');
+    INSERT INTO articles (id,title,content,platform,status,createdAt,updatedAt) VALUES ('art1','标题','正文内容','zhihu','published',1,1);
+    INSERT INTO platform_accounts (id,platform,userName,isActive,isVerified,createdAt,updatedAt) VALUES ('acc1','zhihu','tester',1,1,1,1);
+    INSERT INTO account_statistics (accountId,platform,totalPublished,updatedAt) VALUES ('acc1','zhihu',1,1);
+    INSERT INTO article_publications (id,articleId,accountId,platform,status,publishType,startedAt,createdAt,updatedAt) VALUES ('pub1','art1','acc1','zhihu','published','full_publish',1,1,1);
+    INSERT INTO publish_tasks (id,type,status,articleIds,accountConfigs,totalSteps,createdAt,updatedAt) VALUES ('pt1','single','completed','[]','[]',1,1,1);
+    INSERT INTO publish_task_steps (id,taskId,stepNumber,platform,stepType,status,createdAt) VALUES ('pts1','pt1',1,'zhihu','publish_article','completed',1);
+    INSERT INTO tasks (id,type,status,payload) VALUES ('t1','publish','success','{}');
+    INSERT INTO ai_provider_profiles (id,name,protocol,baseUrl,defaultModel,enabled,createdAt,updatedAt) VALUES ('p1','DeepSeek','openai-compatible','https://api.example','ds',1,1,1);
+    INSERT INTO ai_model_routes (feature,providerId,model,updatedAt) VALUES ('default','p1','ds',1);
+    INSERT INTO app_storage_entries VALUES ('r2','drafts/art1.md',NULL,NULL,12,'r1');
+    INSERT INTO app_storage_chunks VALUES ('r2','drafts/art1.md','r1',0,'YWJj');
+    INSERT INTO app_storage_entries VALUES ('kv','prompt:title',NULL,NULL,10,'r2');
+    INSERT INTO app_storage_chunks VALUES ('kv','prompt:title','r2',0,'ZGVm');
+    INSERT INTO app_storage_entries VALUES ('kv','article-publication-link-check:pub1',NULL,NULL,20,'r3');
+    INSERT INTO app_storage_chunks VALUES ('kv','article-publication-link-check:pub1','r3',0,'Z2hp');
+    INSERT INTO app_storage_entries VALUES ('kv','juejin:titles',NULL,NULL,30,'r4');
+    INSERT INTO app_storage_chunks VALUES ('kv','juejin:titles','r4',0,'amts');
+  `);
+
+  try {
+    const overview = inspectDatabaseOverview(sourcePath, { scopes: { task_logs: false, caches: false }, cloudBytes: 2048 });
+    assert.equal(overview.highlights.articlesTotal, 1);
+    assert.equal(overview.highlights.accountsTotal, 1);
+    assert.equal(overview.highlights.publicationsTotal, 1);
+    assert.equal(overview.highlights.publishTasksTotal, 1);
+    assert.equal(overview.highlights.publishTaskStepsTotal, 1);
+    assert.equal(overview.highlights.cacheEntriesTotal, 2);
+    assert.equal(overview.categories.length, 6);
+    assert.equal(overview.categories.find((c) => c.key === 'task_logs').enabled, false);
+    assert.equal(overview.categories.find((c) => c.key === 'caches').enabled, false);
+
+    const partialScopes = normalizeScopes({ task_logs: false, caches: false });
+    const liveFpBefore = databaseFingerprint(db, partialScopes);
+    const snapshot = await createDatabaseSnapshot(sourcePath, workDir, { env: { ENCRYPTION_KEY: 'ab'.repeat(32) } }, partialScopes);
+    assert.equal(snapshot.fingerprint, liveFpBefore);
+    assert.equal(snapshot.summary.counts.articles, 1);
+    assert.equal(snapshot.summary.counts.accounts, 1);
+    assert.equal(snapshot.summary.counts.publications, 1);
+    assert.equal(snapshot.summary.counts.publishTasks, 0);
+    assert.equal(snapshot.summary.counts.publishTaskSteps, 0);
+    assert.equal(snapshot.summary.counts.cacheEntries, 0);
+
+    const snapDb = new DatabaseSync(snapshot.snapshotPath, { readOnly: true });
+    try {
+      assert.equal(snapDb.prepare('SELECT count(*) AS n FROM publish_tasks').get().n, 0);
+      assert.equal(snapDb.prepare('SELECT count(*) AS n FROM publish_task_steps').get().n, 0);
+      assert.equal(snapDb.prepare('SELECT count(*) AS n FROM tasks').get().n, 0);
+      assert.equal(snapDb.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE key LIKE 'juejin:%' OR key LIKE 'article-publication-link-check:%'").get().n, 0);
+      assert.equal(snapDb.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE key = 'prompt:title'").get().n, 1);
+      assert.equal(snapDb.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE kind = 'r2'").get().n, 1);
+    } finally { snapDb.close(); }
+
+    // Mutating excluded scopes must NOT change the scoped fingerprint.
+    db.exec("INSERT INTO app_storage_entries VALUES ('kv','juejin:titles:timestamp',NULL,NULL,10,'r5');");
+    db.exec("INSERT INTO publish_tasks (id,type,status,articleIds,accountConfigs,totalSteps,createdAt,updatedAt) VALUES ('pt2','single','completed','[]','[]',1,2,2);");
+    assert.equal(databaseFingerprint(db, partialScopes), liveFpBefore);
+
+    // Mutating an included scope MUST change the scoped fingerprint.
+    db.exec("UPDATE articles SET title = '新标题' WHERE id = 'art1';");
+    assert.notEqual(databaseFingerprint(db, partialScopes), liveFpBefore);
+
+    await unlinkSqlite(snapshot.snapshotPath);
+  } finally {
+    db.close();
+    assert.equal(path.dirname(dir), path.resolve(os.tmpdir()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('D1BackupStore deleteVersion and clearAll free chunks while preserving unrelated tables', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE existing_data (value TEXT); INSERT INTO existing_data VALUES ('keep');");
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const commands = body.batch ?? [body];
+    if (body.batch) db.exec('BEGIN');
+    try {
+      const result = commands.map(({ sql, params = [] }) => ({ success: true, results: db.prepare(sql).all(...params), meta: { size_after: 500 } }));
+      if (body.batch) db.exec('COMMIT');
+      return new Response(JSON.stringify({ success: true, result }), { status: 200 });
+    } catch (error) {
+      if (body.batch) db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const store = new D1BackupStore({ accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token', fetchImpl });
+  try {
+    await store.initialize();
+    const v1 = await store.createVersion({ kind: 'daily', capturedAt: 1000, manifest: { format: 1, parts: 1, sqliteBytes: 10 }, parts: [Buffer.from('v1-only')] });
+    await store.commitVersion(v1.id);
+    const v2 = await store.createVersion({ kind: 'manual', capturedAt: 2000, manifest: { format: 1, parts: 1, sqliteBytes: 20 }, parts: [Buffer.from('v2-only')] });
+    await store.commitVersion(v2.id);
+    assert.equal((await store.listVersions()).length, 2);
+    assert.equal(await store.latestVersionId(), v2.id);
+
+    await store.deleteVersion(v2.id);
+    assert.equal((await store.listVersions()).length, 1);
+    assert.equal(await store.latestVersionId(), v1.id);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM btp_backup_chunks').get().n, 1);
+
+    await store.clearAll();
+    assert.equal((await store.listVersions()).length, 0);
+    assert.equal(await store.latestVersionId(), null);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM btp_backup_chunks').get().n, 0);
+    assert.equal(db.prepare("SELECT value FROM btp_backup_meta WHERE key = 'format'").get().value, 'blog-to-post-backup-v2');
+    assert.equal(db.prepare('SELECT value FROM existing_data').get().value, 'keep');
+  } finally {
+    db.close();
   }
 });
