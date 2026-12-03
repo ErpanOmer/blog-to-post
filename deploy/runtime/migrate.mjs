@@ -4,15 +4,8 @@ import path from 'node:path';
 import { Miniflare } from 'miniflare';
 import { dataDir, root, runtimeOptions } from './config.mjs';
 
-// Open and close the binding once so workerd creates its canonical database filename.
-// All schema writes happen offline, before the public listener and scheduler start.
-export async function migrate() {
-  const setup = new Miniflare(runtimeOptions());
-  try { await (await setup.getD1Database('DB')).prepare('SELECT 1').first(); }
-  finally { await setup.dispose(); }
-  const files = [...globSync(path.join(dataDir, 'd1/**/*.sqlite').replaceAll('\\', '/'))].filter(f => path.basename(f) !== 'metadata.sqlite');
-  if (files.length !== 1) throw new Error(`Expected exactly one D1 database, found ${files.length}`);
-  const db = new DatabaseSync(files[0]);
+export function applyMigrationsToFile(dbFilePath) {
+  const db = new DatabaseSync(dbFilePath);
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 10000;');
     if (db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('Database integrity check failed');
@@ -32,4 +25,15 @@ export async function migrate() {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   } finally { db.close(); }
+}
+
+// Open and close the binding once so workerd creates its canonical database filename.
+// All schema writes happen offline, before the public listener and scheduler start.
+export async function migrate() {
+  const setup = new Miniflare(runtimeOptions());
+  try { await (await setup.getD1Database('DB')).prepare('SELECT 1').first(); }
+  finally { await setup.dispose(); }
+  const files = [...globSync(path.join(dataDir, 'd1/**/*.sqlite').replaceAll('\\', '/'))].filter(f => path.basename(f) !== 'metadata.sqlite');
+  if (files.length !== 1) throw new Error(`Expected exactly one D1 database, found ${files.length}`);
+  applyMigrationsToFile(files[0]);
 }

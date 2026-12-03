@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Miniflare } from 'miniflare';
 import { dataDir, runtimeOptions, workerConfig } from './config.mjs';
-import { migrate } from './migrate.mjs';
+import { applyMigrationsToFile, migrate } from './migrate.mjs';
 import { unlinkSqlite } from './backup-archive.mjs';
 import { BackupManager } from './backup-manager.mjs';
 import { createBackupControl } from './backup-control.mjs';
@@ -87,6 +87,7 @@ const backupManager = new BackupManager({
       const restoredEnv = staged.runtime?.env;
       const override = sealRuntimeOverride(restoredEnv, baseKey);
       prepareRecoveredDatabase(staged.destination, override);
+      applyMigrationsToFile(staged.destination);
       await installDatabase(staged.destination);
     }),
   },

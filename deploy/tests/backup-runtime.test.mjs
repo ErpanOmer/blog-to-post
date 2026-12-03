@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -199,13 +199,30 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
 });
 
 test('one-click web bootstrap restore recovers articles, prompts, and encrypted credentials on a brand-new server with a different ENCRYPTION_KEY', { timeout: 150000 }, async (t) => {
-  const fixture = path.join(root, 'deployment-artifacts', `backup-bootstrap-${Date.now()}`);
-  mkdirSync(fixture, { recursive: true });
-  for (const file of ['deploy/runtime', 'migrations', 'src/worker/schema.sql', 'dist/client', 'dist/blog_to_post/index.js', 'dist/blog_to_post/wrangler.json']) {
-    const destination = path.join(fixture, file);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    cpSync(path.join(root, file), destination, { recursive: true });
+  const fixtureA = path.join(root, 'deployment-artifacts', `backup-bootstrap-a-${Date.now()}`);
+  const fixtureB = path.join(root, 'deployment-artifacts', `backup-bootstrap-b-${Date.now()}`);
+  for (const dir of [fixtureA, fixtureB]) {
+    mkdirSync(dir, { recursive: true });
+    for (const file of ['deploy/runtime', 'migrations', 'src/worker/schema.sql', 'dist/client', 'dist/blog_to_post/index.js', 'dist/blog_to_post/wrangler.json']) {
+      const destination = path.join(dir, file);
+      mkdirSync(path.dirname(destination), { recursive: true });
+      cpSync(path.join(root, file), destination, { recursive: true });
+    }
   }
+  // Server B has a newer migration that Server A's backup did not yet contain.
+  writeFileSync(
+    path.join(fixtureB, 'migrations', '0015_restore_drill_probe.sql'),
+    'CREATE TABLE IF NOT EXISTS restore_drill_probe (id INTEGER PRIMARY KEY);',
+  );
+
+  const capturedAuthHeaders = [];
+  const mockAiServer = createServer((request, response) => {
+    capturedAuthHeaders.push(request.headers.authorization ?? null);
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'gpt-test' }] }));
+  });
+  await new Promise(resolve => mockAiServer.listen(0, '127.0.0.1', resolve));
+  const mockAiPort = mockAiServer.address().port;
+
   const cloud = new DatabaseSync(':memory:');
   const cloudServer = createServer(async (request, response) => {
     try {
@@ -228,8 +245,12 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   });
   await new Promise(resolve => cloudServer.listen(0, '127.0.0.1', resolve));
   const cloudPort = cloudServer.address().port;
-  const preload = path.join(fixture, 'mock-cloud.mjs');
-  writeFileSync(preload, `const original = globalThis.fetch; globalThis.fetch = (input, options) => String(input).startsWith('https://api.cloudflare.com/client/v4/accounts/') ? original('http://127.0.0.1:${cloudPort}/query', options) : original(input, options);`);
+  for (const dir of [fixtureA, fixtureB]) {
+    writeFileSync(
+      path.join(dir, 'mock-cloud.mjs'),
+      `const original = globalThis.fetch; globalThis.fetch = (input, options) => String(input).startsWith('https://api.cloudflare.com/client/v4/accounts/') ? original('http://127.0.0.1:${cloudPort}/query', options) : original(input, options);`,
+    );
+  }
 
   const activeChildren = [];
   async function stopChild(child) {
@@ -242,12 +263,14 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   t.after(async () => {
     for (const child of activeChildren) await stopChild(child);
     await new Promise(resolve => cloudServer.close(resolve));
+    await new Promise(resolve => mockAiServer.close(resolve));
     cloud.close();
   });
 
-  async function launchServer({ port, dataDir, encryptionKey }) {
-    const env = { ...process.env, ENCRYPTION_KEY: encryptionKey, ENVIRONMENT: 'production', DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1', DISABLE_SCHEDULED: 'true' };
-    const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, 'deploy/runtime/server.mjs'], { cwd: fixture, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  async function launchServer({ cwd, port, dataDir, encryptionKey }) {
+    const preload = path.join(cwd, 'mock-cloud.mjs');
+    const env = { ...process.env, ENCRYPTION_KEY: encryptionKey, ENVIRONMENT: 'development', DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1', DISABLE_SCHEDULED: 'true' };
+    const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, 'deploy/runtime/server.mjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     activeChildren.push(child);
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; });
@@ -261,19 +284,19 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
     async function request(url, method = 'GET', body) {
       const response = await fetch(base + url, {
         method,
-        headers: { 'Content-Type': 'application/json', Origin: `https://127.0.0.1:${port}` },
+        headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const result = await response.json();
       assert.ok(response.ok, `${method} ${url}: ${JSON.stringify(result)}`);
       return result;
     }
-    async function waitFor(predicate, label) {
+    async function waitFor(predicate, label, { allowError = false } = {}) {
       for (let attempt = 0; attempt < 300; attempt++) {
         if (child.exitCode !== null) throw new Error(output);
         try {
           const status = await request('/api/backup/status');
-          if (status.lastError) throw new Error(status.lastError);
+          if (!allowError && status.lastError) throw new Error(status.lastError);
           if (predicate(status)) return status;
         } catch (error) {
           if (!String(error.message).includes('fetch failed')) throw error;
@@ -287,14 +310,14 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
 
   const creds = { accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token' };
 
-  // 1. Server A (ENCRYPTION_KEY = aa..aa): create data and back up to cloud.
-  const serverA = await launchServer({ port: 18478, dataDir: path.join(fixture, 'data-a'), encryptionKey: 'aa'.repeat(32) });
+  // 1. Server A (ENCRYPTION_KEY = aa..aa): create data + encrypted AI provider and back up to cloud.
+  const serverA = await launchServer({ cwd: fixtureA, port: 18478, dataDir: path.join(fixtureA, 'data-a'), encryptionKey: 'aa'.repeat(32) });
   const createdArticle = await serverA.request('/api/articles', 'POST', { title: '异机一键恢复测试', content: '来自旧服务器的数据' });
   await serverA.request('/api/ai/prompts/title', 'PUT', { template: '旧服务器提示词' });
-  await serverA.request('/api/ai/providers', 'POST', {
+  const createdProvider = await serverA.request('/api/ai/providers', 'POST', {
     name: 'TestProvider',
     protocol: 'openai-compatible',
-    baseUrl: 'https://api.example.com/v1',
+    baseUrl: `http://127.0.0.1:${mockAiPort}/v1`,
     apiKey: 'sk-old-server-secret-key',
     defaultModel: 'gpt-test',
     enabled: true,
@@ -303,10 +326,10 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   await serverA.waitFor(status => status.lastSuccess && !status.running && !status.pending, 'server A initial backup');
   await stopChild(serverA.child);
 
-  // 2. Server B (brand-new empty DATA_DIR, DIFFERENT ENCRYPTION_KEY = bb..bb).
-  const dataB = path.join(fixture, 'data-b');
-  const serverB = await launchServer({ port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
-  assert.equal((await serverB.request('/api/articles')).length, 0);
+  // 2. Server B (brand-new empty DATA_DIR, DIFFERENT ENCRYPTION_KEY = bb..bb, newer migration 0015).
+  const dataB = path.join(fixtureB, 'data-b');
+  const serverB = await launchServer({ cwd: fixtureB, port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
+  const preRestoreLocal = await serverB.request('/api/articles', 'POST', { title: '恢复前本地数据', content: '失败时不得丢失' });
   assert.equal((await serverB.request('/api/backup/status')).configured, false);
 
   // Discover existing cloud backups read-only.
@@ -315,7 +338,17 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   assert.equal(discovered.versions.length >= 1, true);
   assert.equal(discovered.versions[0].summary?.counts?.articles, 1);
 
-  // One-click bootstrap restore from cloud.
+  // Fault injection: corrupt a cloud chunk -> bootstrap restore must fail cleanly without touching Server B's local DB.
+  const targetChunk = cloud.prepare('SELECT id, payload FROM btp_backup_chunks LIMIT 1').get();
+  cloud.prepare('UPDATE btp_backup_chunks SET payload = ? WHERE id = ?').run('corrupted-payload', targetChunk.id);
+  await serverB.request('/api/backup/bootstrap-restore', 'POST', { ...creds, versionId: discovered.versions[0].id });
+  const failedStatus = await serverB.waitFor(status => !status.running && Boolean(status.lastError), 'corrupted chunk failure', { allowError: true });
+  assert.match(failedStatus.lastError, /分片校验失败/);
+  assert.equal(failedStatus.configured, false);
+  assert.equal((await serverB.request(`/api/articles/${preRestoreLocal.id}`)).content, '失败时不得丢失');
+  // Repair the mock chunk and run real one-click bootstrap restore.
+  cloud.prepare('UPDATE btp_backup_chunks SET payload = ? WHERE id = ?').run(targetChunk.payload, targetChunk.id);
+
   const started = await serverB.request('/api/backup/bootstrap-restore', 'POST', { ...creds, versionId: discovered.versions[0].id });
   assert.equal(started.accepted, true);
   const restoredStatus = await serverB.waitFor(
@@ -325,11 +358,19 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   assert.equal(restoredStatus.configured, true);
   assert.equal(restoredStatus.pending, false);
 
-  // Verify restored articles, prompts, and AI provider profile.
+  // Verify restored articles, prompts, and REAL Worker-side AES-GCM decryption of Server A's encrypted API key!
   assert.equal((await serverB.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
   assert.equal((await serverB.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
-  const providers = await serverB.request('/api/ai/providers');
-  assert.equal(providers.some(p => p.name === 'TestProvider' && p.hasApiKey), true);
+  const modelsResult = await serverB.request(`/api/ai/providers/${createdProvider.id}/models`);
+  assert.equal(modelsResult.models.includes('gpt-test'), true);
+  assert.equal(capturedAuthHeaders.at(-1), 'Bearer sk-old-server-secret-key');
+
+  // Verify newer migration 0015 was automatically applied to the restored 0014 snapshot without restart!
+  const dbBFile = globSync(path.join(dataB, 'd1/**/*.sqlite').replaceAll('\\', '/')).find(f => path.basename(f) !== 'metadata.sqlite');
+  const checkB = new DatabaseSync(dbBFile, { readOnly: true });
+  try {
+    assert.ok(checkB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'restore_drill_probe'").get());
+  } finally { checkB.close(); }
 
   // Verify idle stability after restoring latest (no redundant upload loop).
   await delay(6500);
@@ -338,11 +379,15 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   assert.equal(idleB.pending, false);
   assert.equal(idleB.lastSuccess, restoredStatus.lastSuccess);
 
-  // 3. Restart Server B (still with ENCRYPTION_KEY = bb..bb) and confirm everything survives restart.
+  // 3. Restart Server B (still with ENCRYPTION_KEY = bb..bb) and confirm data + REAL decryption survive restart!
   await stopChild(serverB.child);
-  const serverB2 = await launchServer({ port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
+  const serverB2 = await launchServer({ cwd: fixtureB, port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
   assert.equal((await serverB2.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
   assert.equal((await serverB2.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
+  capturedAuthHeaders.length = 0;
+  const modelsAfterRestart = await serverB2.request(`/api/ai/providers/${createdProvider.id}/models`);
+  assert.equal(modelsAfterRestart.models.includes('gpt-test'), true);
+  assert.equal(capturedAuthHeaders.at(-1), 'Bearer sk-old-server-secret-key');
   assert.equal((await serverB2.request('/api/backup/status')).configured, true);
   assert.equal((await serverB2.request('/api/backup/status')).pending, false);
 });
