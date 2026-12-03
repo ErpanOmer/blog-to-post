@@ -34,6 +34,7 @@ export interface Env {
 	DB: D1Database;
 	PROMPTS: KVNamespace;
 	DRAFTS: R2Bucket;
+	BACKUP_CONTROL?: Fetcher;
 	ENCRYPTION_KEY?: string;
 	ENVIRONMENT?: "production" | "development" | undefined;
 	WEBSITE_BASE_URL?: string;

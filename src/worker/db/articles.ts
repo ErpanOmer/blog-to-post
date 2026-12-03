@@ -1,4 +1,5 @@
 import type { Article, ArticleStatus, PlatformType } from "@/worker/types";
+import { isUnifiedStorage, prepareStoredBytes } from "@/worker/db/app-storage";
 
 type ArticleRow = Article & {
 	summary?: string | null;
@@ -56,7 +57,7 @@ export async function createArticle(
 		updatedAt: number;
 	},
 ): Promise<Article> {
-	await db.prepare(
+	const statement = db.prepare(
 		"INSERT INTO articles (id, title, content, htmlContent, summary, tags, coverImage, platform, status, publishedAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 	)
 		.bind(
@@ -72,8 +73,14 @@ export async function createArticle(
 			payload.publishedAt ?? null,
 			payload.createdAt,
 			payload.updatedAt,
-		)
-		.run();
+		);
+	if (await isUnifiedStorage(db)) {
+		await db.batch([statement, ...prepareStoredBytes(db, "r2", `drafts/${payload.id}.md`, new TextEncoder().encode(payload.content), {
+			metadata: { httpMetadata: { contentType: "text/markdown; charset=utf-8" } },
+		})]);
+	} else {
+		await statement.run();
+	}
 	return { ...payload } as Article;
 }
 
@@ -97,9 +104,15 @@ export async function updateArticle(
 		draftId: payload.draftId ?? current.draftId ?? null,
 		updatedAt: Date.now(),
 	};
-	await db.prepare("UPDATE articles SET title = ?, content = ?, htmlContent = ?, summary = ?, tags = ?, coverImage = ?, platform = ?, draftId = ?, updatedAt = ? WHERE id = ?")
-		.bind(next.title, next.content, next.htmlContent, next.summary, next.tags ? JSON.stringify(next.tags) : null, next.coverImage, next.platform, next.draftId, next.updatedAt, id)
-		.run();
+	const statement = db.prepare("UPDATE articles SET title = ?, content = ?, htmlContent = ?, summary = ?, tags = ?, coverImage = ?, platform = ?, draftId = ?, updatedAt = ? WHERE id = ?")
+		.bind(next.title, next.content, next.htmlContent, next.summary, next.tags ? JSON.stringify(next.tags) : null, next.coverImage, next.platform, next.draftId, next.updatedAt, id);
+	if (await isUnifiedStorage(db)) {
+		await db.batch([statement, ...prepareStoredBytes(db, "r2", `drafts/${id}.md`, new TextEncoder().encode(next.content), {
+			metadata: { httpMetadata: { contentType: "text/markdown; charset=utf-8" } },
+		})]);
+	} else {
+		await statement.run();
+	}
 	return { ...current, ...next } as Article;
 }
 

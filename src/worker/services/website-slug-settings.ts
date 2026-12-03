@@ -1,3 +1,4 @@
+import { getAppValue, putAppValue } from "@/worker/db/app-storage";
 import type { Env } from "@/worker/types";
 
 const WEBSITE_SLUG_SETTINGS_KEY = "website:slug-settings";
@@ -64,11 +65,7 @@ export function normalizeWebsiteSlugSettings(input?: unknown): WebsiteSlugSettin
 }
 
 export async function getWebsiteSlugSettings(env: Env): Promise<WebsiteSlugSettings> {
-	if (!env.PROMPTS) {
-		return DEFAULT_WEBSITE_SLUG_SETTINGS;
-	}
-
-	const raw = await env.PROMPTS.get(WEBSITE_SLUG_SETTINGS_KEY);
+	const raw = await getAppValue(env, WEBSITE_SLUG_SETTINGS_KEY);
 	if (!raw) return DEFAULT_WEBSITE_SLUG_SETTINGS;
 
 	try {
@@ -84,9 +81,6 @@ export async function setWebsiteSlugSettings(
 ): Promise<WebsiteSlugSettings> {
 	const current = await getWebsiteSlugSettings(env);
 	const next = normalizeWebsiteSlugSettings({ ...current, ...(payload as object) });
-	if (!env.PROMPTS) {
-		return next;
-	}
-	await env.PROMPTS.put(WEBSITE_SLUG_SETTINGS_KEY, JSON.stringify(next));
+	await putAppValue(env, WEBSITE_SLUG_SETTINGS_KEY, JSON.stringify(next));
 	return next;
 }

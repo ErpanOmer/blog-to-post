@@ -11,6 +11,7 @@ import publishApp from "@/worker/routes/publish";
 import settingsApp from "@/worker/routes/settings";
 import aiApp from "@/worker/routes/ai";
 import websiteApp from "@/worker/routes/website";
+import backupApp from "@/worker/routes/backup";
 import { getCachedJuejinTitles } from "@/worker/services/juejin-cache";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -82,6 +83,7 @@ app.route("/api/publish", publishApp);
 app.route("/api/settings", settingsApp);
 app.route("/api/ai", aiApp);
 app.route("/api/website", websiteApp);
+app.route("/api/backup", backupApp);
 
 app.get("/api/juejin/top", async (c) => {
 	const titlesData = await getCachedJuejinTitles(c.env);

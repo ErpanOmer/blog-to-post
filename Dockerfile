@@ -20,6 +20,7 @@ COPY --from=build /app/dist/blog_to_post/wrangler.json ./dist/blog_to_post/wrang
 COPY src/worker/schema.sql ./src/worker/schema.sql
 COPY migrations ./migrations
 COPY deploy/runtime ./deploy/runtime
+COPY deploy/restore-backup.mjs deploy/import-cloud-d1.mjs ./deploy/
 USER node
 EXPOSE 18473
 HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=3 \

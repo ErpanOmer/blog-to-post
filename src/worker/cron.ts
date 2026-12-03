@@ -1,3 +1,4 @@
+import { getAppValue, putAppValue } from "@/worker/db/app-storage";
 import type { Env, PlatformType } from "@/worker/types";
 import { createAIProvider } from "@/worker/ai/providers";
 import { createArticle } from "@/worker/db/articles";
@@ -22,14 +23,14 @@ export async function generateCandidateTitles(env: Env) {
 		.replace("{{USER_PAST_TITLES}}", titlesData.userTitles.join("\n") || "无数据")
 		.replace("{{JUEJIN_TOP_20_TITLES}}", titlesData.juejinTitles.join("\n") || fallbackTitle);
 	const content = await provider.generateTitleText(titleSystemPrompt, userPrompt);
-	await env.PROMPTS.put(CANDIDATE_KEY, content);
+	await putAppValue(env, CANDIDATE_KEY, content);
 	return content;
 }
 
 
 export async function generateDailyDrafts(env: Env) {
 	const provider = createAIProvider(env);
-	const candidateRaw = await env.PROMPTS.get(CANDIDATE_KEY);
+	const candidateRaw = await getAppValue(env, CANDIDATE_KEY);
 	const title = pickFirstLine(candidateRaw ?? "") || fallbackTitle;
 
 	await Promise.all(

@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const root = path.resolve(import.meta.dirname, '../..');
+
+test('configured backup migrates legacy stores, synchronizes changes and restores a version', { timeout: 120000 }, async (t) => {
+  const fixture = path.join(root, 'deployment-artifacts', `backup-integration-${Date.now()}`);
+  mkdirSync(fixture, { recursive: true });
+  for (const file of ['deploy/runtime', 'migrations', 'src/worker/schema.sql', 'dist/client', 'dist/blog_to_post/index.js', 'dist/blog_to_post/wrangler.json']) {
+    const destination = path.join(fixture, file);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    cpSync(path.join(root, file), destination, { recursive: true });
+  }
+  const cloud = new DatabaseSync(':memory:');
+  let cloudDelayMs = 0;
+  const cloudServer = createServer(async (request, response) => {
+    try {
+      if (cloudDelayMs > 0) await delay(cloudDelayMs);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const commands = body.batch ?? [body];
+      if (body.batch) cloud.exec('BEGIN');
+      try {
+        const result = commands.map(({ sql, params = [] }) => ({ success: true, results: cloud.prepare(sql).all(...params), meta: { size_after: 1000 } }));
+        if (body.batch) cloud.exec('COMMIT');
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: true, result }));
+      } catch (error) {
+        if (body.batch) cloud.exec('ROLLBACK');
+        throw error;
+      }
+    } catch {
+      response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false, errors: [{ code: 1000 }] }));
+    }
+  });
+  await new Promise(resolve => cloudServer.listen(0, '127.0.0.1', resolve));
+  const cloudPort = cloudServer.address().port;
+  const preload = path.join(fixture, 'mock-cloud.mjs');
+  writeFileSync(preload, `const original = globalThis.fetch; globalThis.fetch = (input, options) => String(input).startsWith('https://api.cloudflare.com/client/v4/accounts/') ? original('http://127.0.0.1:${cloudPort}/query', options) : original(input, options);`);
+  const port = 18477;
+  const base = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, ENCRYPTION_KEY: 'ab'.repeat(32), ENVIRONMENT: 'production', DATA_DIR: path.join(fixture, 'data'), PORT: String(port), HOST: '127.0.0.1', DISABLE_SCHEDULED: 'true' };
+  const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, 'deploy/runtime/server.mjs'], { cwd: fixture, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+      else child.kill('SIGTERM');
+      await exited;
+    }
+    await new Promise(resolve => cloudServer.close(resolve));
+    cloud.close();
+  });
+  async function request(url, method = 'GET', body) {
+    const response = await fetch(base + url, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: `https://127.0.0.1:${port}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.ok(response.ok, `${method} ${url}: ${JSON.stringify(result)}`);
+    return result;
+  }
+  async function waitFor(predicate, label) {
+    for (let attempt = 0; attempt < 300; attempt++) {
+      if (child.exitCode !== null) throw new Error(output);
+      try {
+        const status = await request('/api/backup/status');
+        if (status.lastError) throw new Error(status.lastError);
+        if (predicate(status)) return status;
+      } catch (error) {
+        if (!String(error.message).includes('fetch failed')) throw error;
+      }
+      await delay(200);
+    }
+    throw new Error(`Timed out waiting for ${label}: ${output}`);
+  }
+  for (let attempt = 0; attempt < 100 && !output.includes('Blog-to-Post ready'); attempt++) {
+    if (child.exitCode !== null) throw new Error(output);
+    await delay(100);
+  }
+  assert.match(output, /Blog-to-Post ready/);
+  const article = await request('/api/articles', 'POST', { title: '备份测试', content: '原始正文' });
+  await request('/api/ai/prompts/title', 'PUT', { template: '迁移前提示词' });
+  cloudDelayMs = 80;
+  await request('/api/backup/configure', 'POST', {
+    accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token',
+  });
+  // During cloud upload/verifying, the website and health/versions endpoints must stay accessible (no 503).
+  await waitFor(status => status.running && Boolean(status.progress), 'cloud upload in progress');
+  const [homeRes, articlesRes, healthRes, versionsRes] = await Promise.all([
+    fetch(base + '/'),
+    fetch(base + '/api/articles'),
+    fetch(base + '/__health'),
+    fetch(base + '/api/backup/versions'),
+  ]);
+  assert.equal(homeRes.status, 200);
+  assert.equal(articlesRes.status, 200);
+  assert.equal(healthRes.status, 200);
+  assert.equal(versionsRes.status, 200);
+  cloudDelayMs = 0;
+
+  const initial = await waitFor(status => status.lastSuccess && !status.running && !status.pending, 'initial cloud backup');
+  assert.match(initial.lastFingerprint ?? '', /^[a-f0-9]{64}$/);
+  assert.equal((await request('/api/ai/prompts')).find(item => item.key === 'title').template, '迁移前提示词');
+  const initialVersion = (await request('/api/backup/versions'))[0];
+  assert.equal(initialVersion.kind, 'daily');
+
+  // Read-only queries (which mutate Miniflare's _cf_METADATA) must NOT trigger another backup loop.
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await fetch(base + '/__health')).status, 200);
+    await request('/api/articles');
+  }
+  await delay(7500);
+  const afterReads = await request('/api/backup/status');
+  assert.equal(afterReads.running, false);
+  assert.equal(afterReads.pending, false);
+  assert.equal(afterReads.lastSuccess, initial.lastSuccess);
+  assert.equal(afterReads.lastVersionId, initial.lastVersionId);
+
+  // Real business write must trigger exactly one realtime backup and return to idle.
+  await request(`/api/articles/${article.id}`, 'PUT', { content: '更新后的正文' });
+  const afterWrite = await waitFor(status => status.lastSuccess > initial.lastSuccess && !status.running && !status.pending, 'realtime synchronization');
+  assert.equal((await fetch(base + '/__health')).status, 200);
+  await request('/api/articles');
+  await delay(7000);
+  const stableAfterWrite = await request('/api/backup/status');
+  assert.equal(stableAfterWrite.running, false);
+  assert.equal(stableAfterWrite.pending, false);
+  assert.equal(stableAfterWrite.lastSuccess, afterWrite.lastSuccess);
+
+  await request('/api/backup/verify', 'POST', { versionId: initialVersion.id });
+  await request('/api/backup/restore', 'POST', { versionId: initialVersion.id });
+  await waitFor(status => status.lastRestore?.versionId === initialVersion.id && !status.running, 'restore');
+  assert.equal((await request(`/api/articles/${article.id}`)).content, '原始正文');
+  assert.equal(cloud.prepare("SELECT count(*) AS n FROM btp_backup_versions WHERE state = 'complete'").get().n >= 1, true);
+  const leakedWorkFiles = readdirSync(path.join(fixture, 'data', 'backup', 'work'))
+    .filter(name => name.endsWith('-wal') || name.endsWith('-shm'));
+  assert.deepEqual(leakedWorkFiles, []);
+});

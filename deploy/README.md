@@ -124,6 +124,44 @@ docker compose up -d --no-build --wait
 
 ## 数据迁移与核验
 
+### Cloudflare D1 备份
+
+设置页的“数据备份”使用现有 Cloudflare D1 数据库中的 `btp_backup_*` 表。首次配置需要
+Cloudflare 账户 ID、现有 D1 数据库 ID、具有该账户 D1 编辑权限的 API Token。Token 请直接
+输入受 Cloudflare Access 保护的设置页，不要放进 Git 或聊天记录。异机恢复时需要能访问该
+Cloudflare D1 的 API Token。
+
+首次备份会等待进行中的请求和发布任务结束，创建服务器本地迁移快照，在副本上合并 KV/R2
+并完成本地数据库切换（仅本地切换期间短暂进入维护状态，原 KV/R2 文件与本地回滚副本均会保留），
+随后在后台将备份分片上传到云端并下载验证，网络上传期间不影响正常访问网站。
+
+启用后数据变更会后台同步，每天北京时间 00:00 保存一个版本，保留 30 天。网络中断时数据仍
+保存在本地，每日快照会排队等待补传。设置页显示最近成功时间、数据时间和错误。免费套餐单个
+D1 容量为 500 MB，备份在约 450 MB 时停止新增数据并告警，避免耗尽与旧应用共用的数据库。
+浏览器本地草稿、外部图床图片原文件和个人网站自身的数据不包含在备份中。
+
+### 新服务器灾难恢复
+
+在能够访问 Cloudflare 的新服务器准备本仓库代码和 Node.js 24，运行以下命令。输出目录必须
+尚不存在，工具会交互式读取 Token，不会把它写入命令历史。
+
+```sh
+npm run backup:restore -- --account-id ACCOUNT_ID --database-id DATABASE_ID --output /srv/data/blog-to-post-restored
+```
+
+工具校验备份分片和 SQLite 完整性后生成 `data/` 与 `runtime.env`，并将未完成任务标记为失败、
+取消待执行的旧定时发布。检查恢复内容后，将这两个路径放到新服务器的应用数据目录和共享配置
+目录，再启动应用。恢复目录包含敏感数据，应保持仅管理员可访问。
+
+如果需要将恢复后的统一数据库导入 Cloudflare D1，先创建一个没有业务表的目标数据库，再运行：
+
+```sh
+npm run backup:import-d1 -- --account-id ACCOUNT_ID --database-id TARGET_DATABASE_ID --source /absolute/path/to/restored.sqlite
+```
+
+导入工具会先检查源数据库、行大小和目标表，导入后核对每张表的行数与内容摘要。它不会覆盖
+已有业务表，原 `btp_backup_*` 表会保留。
+
 迁移前暂停该项目的本地写入进程，再运行：
 
 ```sh

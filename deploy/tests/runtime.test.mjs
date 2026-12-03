@@ -57,6 +57,11 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
   t.after(stop);
   await start();
   assert.equal((await json('/api/articles')).length, 0);
+  assert.equal((await json('/api/backup/status')).configured, false);
+  const rejectedBackupRequest = await fetch(base + '/api/backup/configure', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://untrusted.example' }, body: '{}',
+  });
+  assert.equal(rejectedBackupRequest.status, 403);
   const a = await json('/api/articles', 'POST', { title: '持久化验证', content: '# Unicode ✓', tags: ['测试'] });
   await json(`/api/articles/${a.id}`, 'PUT', { content: '# Unicode ✓\nUpdated' });
   await json('/api/ai/prompts/title', 'PUT', { template: 'Persistent prompt ✓' });
@@ -71,13 +76,58 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
 
   const options = runtimeOptions();
   const mf = new Miniflare({ ...options, d1Persist: path.join(data, 'd1'), kvPersist: path.join(data, 'kv'), r2Persist: path.join(data, 'r2'), cachePersist: path.join(data, 'cache') });
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+  const largeObject = new Uint8Array(300000).fill(0x5a);
   try {
-    assert.equal(await (await mf.getKVNamespace('PROMPTS')).get('prompt:title'), 'Persistent prompt ✓');
-    const object = await (await mf.getR2Bucket('DRAFTS')).get(`drafts/${a.id}.md`);
+    const kv = await mf.getKVNamespace('PROMPTS');
+    const bucket = await mf.getR2Bucket('DRAFTS');
+    assert.equal(await kv.get('prompt:title'), 'Persistent prompt ✓');
+    await kv.put('test:expiry', 'expires', { expiration: expiresAt, metadata: { label: 'test' } });
+    await bucket.put('large.bin', largeObject, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { label: 'test' } });
+    const multipart = await bucket.createMultipartUpload('multipart.bin');
+    const part = await multipart.uploadPart(1, new Uint8Array([1, 2, 3]));
+    await multipart.complete([part]);
+    const object = await bucket.get(`drafts/${a.id}.md`);
     assert.equal(await object.text(), '# Unicode ✓\nUpdated');
   } finally { await mf.dispose(); }
 
-  writeFileSync(path.join(fixture, 'migrations/0013_deliberate_failure.sql'), 'ALTER TABLE articles ADD COLUMN rollback_probe TEXT; SELECT * FROM nonexistent_probe_table;');
+  const unifiedDbFile = globSync(path.join(data, 'd1/**/*.sqlite').replaceAll('\\', '/')).find(f => path.basename(f) !== 'metadata.sqlite');
+  const migration = spawn(process.execPath, ['--input-type=module', '-e',
+    `import { unifyLegacyStorage } from './deploy/runtime/unify-storage.mjs'; const result = await unifyLegacyStorage(process.argv[1]); if (result.counts.kv !== 2 || result.counts.r2 !== 3) process.exit(2);`,
+    unifiedDbFile], { cwd: fixture, env, windowsHide: true });
+  let migrationOutput = '';
+  migration.stderr.on('data', chunk => { migrationOutput += chunk; });
+  const migrationTimeout = setTimeout(() => migration.kill(), 15000);
+  const migrationCode = await new Promise(resolve => migration.once('exit', resolve));
+  clearTimeout(migrationTimeout);
+  assert.equal(migrationCode, 0, migrationOutput);
+  await start();
+  assert.equal((await json('/api/ai/prompts')).find(prompt => prompt.key === 'title').template, 'Persistent prompt ✓');
+  const migratedContent = `${'x'.repeat(220000)}✓`;
+  await json(`/api/articles/${a.id}`, 'PUT', { content: migratedContent });
+  assert.equal((await json(`/api/articles/${a.id}`)).content, migratedContent);
+  await stop();
+  const unified = new DatabaseSync(unifiedDbFile, { readOnly: true });
+  try {
+    assert.equal(unified.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE kind = 'kv'").get().n, 2);
+    assert.equal(unified.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE kind = 'r2'").get().n, 3);
+    assert.equal(unified.prepare('SELECT count(*) AS n FROM app_storage_migrations').get().n, 1);
+    const expiry = unified.prepare("SELECT expiration, metadata FROM app_storage_entries WHERE kind = 'kv' AND key = 'test:expiry'").get();
+    assert.equal(expiry.expiration, expiresAt);
+    assert.equal(JSON.parse(expiry.metadata).label, 'test');
+    const object = unified.prepare("SELECT size, metadata FROM app_storage_entries WHERE kind = 'r2' AND key = 'large.bin'").get();
+    assert.equal(object.size, largeObject.length);
+    assert.equal(JSON.parse(object.metadata).customMetadata.label, 'test');
+    const chunks = unified.prepare("SELECT data FROM app_storage_chunks WHERE kind = 'r2' AND key = 'large.bin' ORDER BY chunk_index").all();
+    assert.deepEqual(Buffer.concat(chunks.map(chunk => Buffer.from(chunk.data, 'base64'))), Buffer.from(largeObject));
+    const multipartChunk = unified.prepare("SELECT data FROM app_storage_chunks WHERE kind = 'r2' AND key = 'multipart.bin'").get();
+    assert.deepEqual(Buffer.from(multipartChunk.data, 'base64'), Buffer.from([1, 2, 3]));
+    const draftChunks = unified.prepare("SELECT data FROM app_storage_chunks WHERE kind = 'r2' AND key = ? ORDER BY chunk_index").all(`drafts/${a.id}.md`);
+    assert.equal(draftChunks.length, 2);
+    assert.equal(Buffer.concat(draftChunks.map(chunk => Buffer.from(chunk.data, 'base64'))).toString('utf8'), migratedContent);
+  } finally { unified.close(); }
+
+  writeFileSync(path.join(fixture, 'migrations/0015_deliberate_failure.sql'), 'ALTER TABLE articles ADD COLUMN rollback_probe TEXT; SELECT * FROM nonexistent_probe_table;');
   launch();
   const code = await new Promise(resolve => child.once('exit', resolve));
   assert.notEqual(code, 0);
@@ -87,7 +137,7 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
   try {
     assert.equal(db.prepare('PRAGMA table_info(articles)').all().some(c => c.name === 'rollback_probe'), false);
     assert.equal(db.prepare('SELECT count(*) n FROM articles').get().n, 1);
-    assert.equal(db.prepare('SELECT count(*) n FROM d1_migrations').get().n, 12);
+    assert.equal(db.prepare('SELECT count(*) n FROM d1_migrations').get().n, 14);
   } finally { db.close(); }
 });
 

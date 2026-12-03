@@ -1,3 +1,4 @@
+import { getAppValue, putAppValue } from "@/worker/db/app-storage";
 import type { Env } from "@/worker/types";
 import type { PlatformPublishSettingsMap, PublishablePlatformType } from "@/shared/types";
 import {
@@ -8,7 +9,7 @@ import {
 const PLATFORM_PUBLISH_SETTINGS_KV_KEY = "settings:platform-publish";
 
 export async function getPlatformPublishSettings(env: Env): Promise<PlatformPublishSettingsMap> {
-	const raw = await env.PROMPTS.get(PLATFORM_PUBLISH_SETTINGS_KV_KEY);
+	const raw = await getAppValue(env, PLATFORM_PUBLISH_SETTINGS_KV_KEY);
 	if (!raw) return normalizePlatformPublishSettings();
 
 	try {
@@ -23,7 +24,7 @@ export async function setPlatformPublishSettings(
 	settings: unknown,
 ): Promise<PlatformPublishSettingsMap> {
 	const normalized = normalizePlatformPublishSettings(settings);
-	await env.PROMPTS.put(PLATFORM_PUBLISH_SETTINGS_KV_KEY, JSON.stringify(normalized));
+	await putAppValue(env, PLATFORM_PUBLISH_SETTINGS_KV_KEY, JSON.stringify(normalized));
 	return normalized;
 }
 

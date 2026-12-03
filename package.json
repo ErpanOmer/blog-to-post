@@ -101,8 +101,10 @@
 		"deploy:server:working": "node deploy/deploy.mjs --working-tree",
 		"deploy:install-hook": "node deploy/install-hook.mjs",
 		"data:snapshot": "node deploy/snapshot.mjs",
+		"backup:restore": "node deploy/restore-backup.mjs",
+		"backup:import-d1": "node deploy/import-cloud-d1.mjs",
 		"deploy:cloudflare": "wrangler deploy",
-		"test:server": "node --test deploy/tests/runtime.test.mjs"
+		"test:server": "node --test deploy/tests/runtime.test.mjs deploy/tests/backup.test.mjs deploy/tests/backup-runtime.test.mjs"
 	},
 	"type": "module"
 }

@@ -33,6 +33,53 @@ const jsonHeaders = {
 	"Content-Type": "application/json",
 };
 
+export interface BackupStatus {
+	configured: boolean;
+	accountId: string | null;
+	databaseId: string | null;
+	running: boolean;
+	pending: boolean;
+	lastSuccess: number | null;
+	lastSnapshotAt?: number | null;
+	lastVersionId?: string | null;
+	lastFingerprint?: string | null;
+	lastDaily: string | null;
+	lastError: string | null;
+	cloudBytes?: number | null;
+	progress: { stage: string; completed: number; total: number } | null;
+	lastRestore?: { versionId: string; completedAt: number };
+}
+
+export interface BackupVersion {
+	id: string;
+	kind: "realtime" | "daily" | "manual";
+	createdAt: number;
+}
+
+export async function getBackupStatus(): Promise<BackupStatus> {
+	return parseJson<BackupStatus>(await fetch("/api/backup/status", { cache: "no-store" }));
+}
+
+export async function getBackupVersions(): Promise<BackupVersion[]> {
+	return parseJson<BackupVersion[]>(await fetch("/api/backup/versions", { cache: "no-store" }));
+}
+
+export async function configureBackup(payload: { accountId: string; databaseId: string; token?: string }): Promise<BackupStatus> {
+	return parseJson<BackupStatus>(await fetch("/api/backup/configure", { method: "POST", headers: jsonHeaders, body: JSON.stringify(payload) }));
+}
+
+export async function runBackup(): Promise<void> {
+	await parseJson(await fetch("/api/backup/run", { method: "POST", headers: jsonHeaders, body: "{}" }));
+}
+
+export async function verifyBackup(versionId: string): Promise<void> {
+	await parseJson(await fetch("/api/backup/verify", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ versionId }) }));
+}
+
+export async function restoreBackup(versionId: string): Promise<void> {
+	await parseJson(await fetch("/api/backup/restore", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ versionId }) }));
+}
+
 export async function getArticle(id: string): Promise<Article> {
 	return parseJson<Article>(await fetch(`/api/articles/${id}`));
 }

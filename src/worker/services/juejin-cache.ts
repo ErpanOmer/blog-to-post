@@ -1,3 +1,4 @@
+import { getAppValue, putAppValue } from "@/worker/db/app-storage";
 import type { Env } from "@/worker/types";
 import fetchJuejinTopTitles from "@/worker/juejin";
 
@@ -17,8 +18,8 @@ interface TitlesData {
 export async function getCachedJuejinTitles(env: Env): Promise<TitlesData> {
 	try {
 		// 尝试从KV缓存获取
-		const cachedData = await env.PROMPTS.get(CACHE_KEY);
-		const cachedTimestamp = await env.PROMPTS.get(CACHE_TIMESTAMP_KEY);
+		const cachedData = await getAppValue(env, CACHE_KEY);
+		const cachedTimestamp = await getAppValue(env, CACHE_TIMESTAMP_KEY);
 
 		if (cachedData && cachedTimestamp) {
 			const timestamp = parseInt(cachedTimestamp, 10);
@@ -49,8 +50,8 @@ export async function refreshJuejinCache(env: Env): Promise<TitlesData> {
 		const titlesData = await fetchJuejinTopTitles();
 
 		// 保存到KV缓存
-		await env.PROMPTS.put(CACHE_KEY, JSON.stringify(titlesData));
-		await env.PROMPTS.put(CACHE_TIMESTAMP_KEY, Date.now().toString());
+		await putAppValue(env, CACHE_KEY, JSON.stringify(titlesData));
+		await putAppValue(env, CACHE_TIMESTAMP_KEY, Date.now().toString());
 
 		console.log("[JuejinCache] 缓存已刷新");
 		return titlesData;
@@ -66,7 +67,7 @@ export async function refreshJuejinCache(env: Env): Promise<TitlesData> {
  */
 export async function isCacheValid(env: Env): Promise<boolean> {
 	try {
-		const cachedTimestamp = await env.PROMPTS.get(CACHE_TIMESTAMP_KEY);
+		const cachedTimestamp = await getAppValue(env, CACHE_TIMESTAMP_KEY);
 		if (!cachedTimestamp) return false;
 
 		const timestamp = parseInt(cachedTimestamp, 10);

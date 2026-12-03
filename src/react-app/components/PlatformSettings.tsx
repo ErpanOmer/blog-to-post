@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { CheckCircle2, Cpu, Database, FileText, Globe, Key, RefreshCw, Save, Server } from "lucide-react";
+import { CheckCircle2, Cpu, Database, FileText, Globe, RefreshCw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { AIConfigurationPanel } from "@/react-app/components/AIConfigurationPanel";
 import { PlatformPublishSettingsPanel } from "@/react-app/components/PlatformPublishSettingsPanel";
+import { BackupSettingsPanel } from "@/react-app/components/BackupSettingsPanel";
 import { getPromptTemplates, updatePromptTemplate } from "@/react-app/api";
 import type { PromptKey, PromptTemplate } from "@/react-app/types";
 
@@ -78,11 +77,11 @@ export function PlatformSettings() {
 	return (
 		<div className="space-y-5 page-enter">
 			<Tabs defaultValue="ai" className="space-y-5">
-				<TabsList className="grid w-full grid-cols-4">
+				<TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
 					<TabsTrigger value="ai" className="gap-1.5"><Cpu className="h-3.5 w-3.5" />智能设置</TabsTrigger>
 					<TabsTrigger value="publish" className="gap-1.5"><Globe className="h-3.5 w-3.5" />发布设置</TabsTrigger>
 					<TabsTrigger value="prompts" className="gap-1.5"><FileText className="h-3.5 w-3.5" />提示词模板</TabsTrigger>
-					<TabsTrigger value="system" className="gap-1.5"><Server className="h-3.5 w-3.5" />系统设置</TabsTrigger>
+					<TabsTrigger value="system" className="gap-1.5"><Database className="h-3.5 w-3.5" />数据备份</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="ai" className="space-y-4">
@@ -109,8 +108,7 @@ export function PlatformSettings() {
 				</TabsContent>
 
 				<TabsContent value="system" className="space-y-4">
-					<Card><CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><Database className="h-4 w-4 text-design-textSecondary" />存储配置</CardTitle></CardHeader><CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2"><div className="space-y-1.5"><Label>数据库</Label><Input value="D1 (SQLite)" disabled className="bg-design-background" /></div><div className="space-y-1.5"><Label>缓存</Label><Input value="KV" disabled className="bg-design-background" /></div></CardContent></Card>
-					<Card><CardHeader className="pb-3"><CardTitle className="flex items-center gap-2 text-base"><Key className="h-4 w-4 text-design-textSecondary" />密钥管理</CardTitle><CardDescription>全局 AI 配置中的 API Key 使用 ENCRYPTION_KEY 加密存储。</CardDescription></CardHeader><CardContent><Input type="password" value="服务端加密存储，不回传浏览器" disabled className="bg-design-background" /></CardContent></Card>
+					<BackupSettingsPanel />
 				</TabsContent>
 			</Tabs>
 		</div>

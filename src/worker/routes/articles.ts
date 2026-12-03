@@ -1,3 +1,4 @@
+import { getAppValue, putAppValue } from "@/worker/db/app-storage";
 import { Hono } from "hono";
 import type { Env, PlatformType, GenerateCoverInput } from "@/worker/types";
 import { canTransition } from "@/worker/services/distribution";
@@ -386,7 +387,7 @@ async function getPublicationLinkCheckState(
 	env: Env,
 	publicationId: string,
 ): Promise<PublicationLinkCheckState | null> {
-	const raw = await env.PROMPTS.get(getPublicationLinkCheckKey(publicationId));
+	const raw = await getAppValue(env, getPublicationLinkCheckKey(publicationId));
 	if (!raw) return null;
 
 	try {
@@ -411,7 +412,7 @@ async function setPublicationLinkCheckState(
 	status: PublicationLinkCheckState["status"],
 	reason?: string,
 ): Promise<void> {
-	await env.PROMPTS.put(
+	await putAppValue(env,
 		getPublicationLinkCheckKey(publication.id),
 		JSON.stringify({
 			publishedUrl,
