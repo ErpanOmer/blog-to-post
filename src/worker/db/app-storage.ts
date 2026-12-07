@@ -103,10 +103,19 @@ export async function putStoredText(
 	await putStoredBytes(db, kind, key, new TextEncoder().encode(value), options);
 }
 
+const unifiedStorageDatabases = new WeakSet<D1Database>();
+
 export async function isUnifiedStorage(db: D1Database): Promise<boolean> {
+	if (unifiedStorageDatabases.has(db)) {
+		return true;
+	}
 	try {
-		return Boolean(await db.prepare("SELECT 1 FROM app_storage_migrations WHERE name = ?")
+		const migrated = Boolean(await db.prepare("SELECT 1 FROM app_storage_migrations WHERE name = ?")
 			.bind(MIGRATION_NAME).first());
+		if (migrated) {
+			unifiedStorageDatabases.add(db);
+		}
+		return migrated;
 	} catch (error) {
 		if (error instanceof Error && /no such table: (?:main\.)?app_storage_migrations/i.test(error.message)) return false;
 		throw error;

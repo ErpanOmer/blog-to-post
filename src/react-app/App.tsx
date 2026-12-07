@@ -211,6 +211,7 @@ function App() {
           path="/distribution"
           element={
             <DistributionStatus
+              articles={state.articles}
               initialTaskId={state.distributionDetailTaskId}
               onDeepLinkHandled={() => actions.setDistributionDetailTaskId(null)}
             />

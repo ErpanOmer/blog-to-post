@@ -160,7 +160,7 @@ export function PublishDialog({
 
 		try {
 			const [allAccounts, remoteSettings] = await Promise.all([
-				getPlatformAccounts(),
+				getPlatformAccounts(undefined, { includeToken: false }),
 				getPlatformPublishSettings(),
 			]);
 			const settings = normalizePlatformPublishSettings(remoteSettings);

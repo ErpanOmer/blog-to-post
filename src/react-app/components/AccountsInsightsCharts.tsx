@@ -212,8 +212,8 @@ export function AccountsInsightsCharts({
 						<CardDescription>按启用状态、认证结果与有效期分类。</CardDescription>
 					</CardHeader>
 					<CardContent>
-						<div className="relative h-[280px]">
-							<ResponsiveContainer width="100%" height="100%">
+						<div className="relative h-[280px] w-full min-w-0">
+							<ResponsiveContainer width="100%" height={280} minWidth={0}>
 								<PieChart>
 									<Pie
 										data={nonZeroHealth}
@@ -266,8 +266,8 @@ export function AccountsInsightsCharts({
 								暂无账号分发记录
 							</div>
 						) : (
-							<div style={{ height: outputChartHeight }}>
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="w-full min-w-0" style={{ height: outputChartHeight }}>
+								<ResponsiveContainer width="100%" height={outputChartHeight} minWidth={0}>
 									<BarChart
 										data={scopedAnalytics}
 										layout="vertical"
@@ -370,8 +370,8 @@ export function AccountsInsightsCharts({
 							暂无可对比的账号指标
 						</div>
 					) : (
-						<div style={{ height: performanceChartHeight }}>
-							<ResponsiveContainer width="100%" height="100%">
+						<div className="w-full min-w-0" style={{ height: performanceChartHeight }}>
+							<ResponsiveContainer width="100%" height={performanceChartHeight} minWidth={0}>
 								<BarChart
 									data={performanceData}
 									layout="vertical"

@@ -125,12 +125,35 @@ async function refreshExistingPlatformAccountProfile(
 	return getPlatformAccount(db, params.id, encryptionKey);
 }
 
+const ACCOUNT_SUMMARY_COLUMNS =
+	"id, platform, userId, userName, avatar, description, isActive, isVerified, lastVerifiedAt, createdAt, updatedAt";
+
+function mapPlatformAccountSummary(row: PlatformAccountRow): PlatformAccount {
+	return {
+		...row,
+		userId: row.userId ?? null,
+		userName: row.userName ?? null,
+		avatar: row.avatar ?? null,
+		authToken: null,
+		description: row.description ?? null,
+		isActive: (row.isActive ?? 1) === 1,
+		isVerified: (row.isVerified ?? 0) === 1,
+		lastVerifiedAt: row.lastVerifiedAt ? Number(row.lastVerifiedAt) : null,
+		createdAt: Number(row.createdAt),
+		updatedAt: Number(row.updatedAt),
+	};
+}
+
 export async function listPlatformAccounts(
 	db: D1Database,
 	platform?: PlatformType,
 	encryptionKey?: string,
+	options?: { includeToken?: boolean },
 ): Promise<PlatformAccount[]> {
-	let query = "SELECT * FROM platform_accounts";
+	const includeToken = options?.includeToken !== false;
+	let query = includeToken
+		? "SELECT * FROM platform_accounts"
+		: `SELECT ${ACCOUNT_SUMMARY_COLUMNS} FROM platform_accounts`;
 	const params: unknown[] = [];
 
 	if (platform) {
@@ -141,7 +164,11 @@ export async function listPlatformAccounts(
 	query += " ORDER BY createdAt DESC";
 
 	const result = await db.prepare(query).bind(...params).all<PlatformAccountRow>();
-	return Promise.all((result.results ?? []).map((row) => mapPlatformAccount(row, encryptionKey)));
+	const rows = result.results ?? [];
+	if (!includeToken) {
+		return rows.map(mapPlatformAccountSummary);
+	}
+	return Promise.all(rows.map((row) => mapPlatformAccount(row, encryptionKey)));
 }
 
 export async function getPlatformAccount(

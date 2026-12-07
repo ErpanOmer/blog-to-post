@@ -162,8 +162,8 @@ export function BackupInsightsCharts({
 						{pieData.length === 0 ? (
 							<EmptyHint text="暂无本地数据统计" />
 						) : (
-							<div className="relative h-[270px]">
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="relative h-[270px] w-full min-w-0">
+								<ResponsiveContainer width="100%" height={270} minWidth={0}>
 									<PieChart>
 										<Pie
 											data={pieData}
@@ -253,8 +253,8 @@ export function BackupInsightsCharts({
 						</div>
 					</CardHeader>
 					<CardContent>
-						<div className="h-[270px]">
-							<ResponsiveContainer width="100%" height="100%">
+						<div className="h-[270px] w-full min-w-0">
+							<ResponsiveContainer width="100%" height={270} minWidth={0}>
 								<BarChart
 									data={categoryChartData}
 									layout="vertical"
@@ -333,8 +333,8 @@ export function BackupInsightsCharts({
 					{versionChartData.length === 0 ? (
 						<EmptyHint text="暂无云端备份版本记录" heightClass="h-48" />
 					) : (
-						<div className="h-48">
-							<ResponsiveContainer width="100%" height="100%">
+						<div className="h-48 w-full min-w-0">
+							<ResponsiveContainer width="100%" height={192} minWidth={0}>
 								<BarChart data={versionChartData} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
 									<CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f3" />
 									<XAxis

@@ -30,24 +30,46 @@ function bytesToString(bytes: Uint8Array): string {
     return new TextDecoder().decode(bytes);
 }
 
+const importedKeyCache = new Map<string, Promise<CryptoKey>>();
+
 /**
  * 从环境变量获取加密密钥
  * 密钥应为 32 字节（256 位）的十六进制字符串
  */
 async function getEncryptionKey(encryptionKeyHex: string): Promise<CryptoKey> {
+    const cached = importedKeyCache.get(encryptionKeyHex);
+    if (cached) {
+        return cached;
+    }
+
     const keyBytes = hexToBytes(encryptionKeyHex);
 
     if (keyBytes.length !== 32) {
         throw new Error("ENCRYPTION_KEY must be 32 bytes (64 hex characters)");
     }
 
-    return crypto.subtle.importKey(
+    const promise = crypto.subtle.importKey(
         "raw",
         keyBytes,
         { name: "AES-GCM" },
         false,
         ["encrypt", "decrypt"]
     );
+
+    if (importedKeyCache.size >= 8) {
+        const oldestKey = importedKeyCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            importedKeyCache.delete(oldestKey);
+        }
+    }
+    importedKeyCache.set(encryptionKeyHex, promise);
+    promise.catch(() => {
+        if (importedKeyCache.get(encryptionKeyHex) === promise) {
+            importedKeyCache.delete(encryptionKeyHex);
+        }
+    });
+
+    return promise;
 }
 
 /**

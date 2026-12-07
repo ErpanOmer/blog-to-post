@@ -43,6 +43,7 @@ interface TaskWithDetails extends PublishTask {
 }
 
 interface DistributionStatusProps {
+  articles?: Article[];
   initialTaskId?: string | null;
   onDeepLinkHandled?: () => void;
 }
@@ -150,10 +151,10 @@ function isTaskDeletable(task: PublishTask): boolean {
   return task.status !== "processing";
 }
 
-export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: DistributionStatusProps) {
+export function DistributionStatus({ articles: providedArticles, initialTaskId, onDeepLinkHandled }: DistributionStatusProps) {
   const [tasks, setTasks] = useState<TaskWithDetails[]>([]);
   const [taskSteps, setTaskSteps] = useState<Record<string, PublishTaskStep[]>>({});
-  const [articleMap, setArticleMap] = useState<Map<string, Article>>(new Map());
+  const [fetchedArticles, setFetchedArticles] = useState<Article[]>([]);
   const [publications, setPublications] = useState<ArticlePublication[]>([]);
   const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
   const [isMetaLoading, setIsMetaLoading] = useState(true);
@@ -167,6 +168,12 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
   const [now, setNow] = useState(Date.now());
   const taskCountRef = useRef(0);
 
+  const hasProvidedArticles = providedArticles !== undefined;
+  const articleMap = useMemo(() => {
+    const source = providedArticles ?? fetchedArticles;
+    return new Map(source.map((article) => [article.id, article]));
+  }, [providedArticles, fetchedArticles]);
+
   const hydrateTasks = useCallback((taskList: PublishTask[]) => {
     return taskList.map((task) => {
       const articleTitles = new Map<string, string>();
@@ -179,11 +186,13 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
     setIsMetaLoading(true);
     try {
       const [allArticles, allPublications, allAccounts] = await Promise.all([
-        getArticles(),
+        hasProvidedArticles ? Promise.resolve<Article[] | null>(null) : getArticles(),
         getPublications(),
-        getPlatformAccounts(),
+        getPlatformAccounts(undefined, { includeToken: false }),
       ]);
-      setArticleMap(new Map(allArticles.map((article) => [article.id, article])));
+      if (allArticles) {
+        setFetchedArticles(allArticles);
+      }
       setPublications(allPublications);
       setAccounts(allAccounts);
     } catch (error) {
@@ -191,7 +200,7 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
     } finally {
       setIsMetaLoading(false);
     }
-  }, []);
+  }, [hasProvidedArticles]);
 
   const loadTasks = useCallback(async (mode: "reset" | "append" = "reset") => {
     const isAppend = mode === "append";

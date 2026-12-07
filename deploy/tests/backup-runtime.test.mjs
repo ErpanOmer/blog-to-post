@@ -195,6 +195,11 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
   assert.equal(rebuiltVersions.length, 1);
   assert.equal(rebuiltVersions[0].scopes?.task_logs, false);
   assert.equal(rebuiltVersions[0].scopes?.caches, false);
+  // Cached repeat call & explicit ?fresh=1 bypass should both return consistent versions.
+  const cachedVersions = await request('/api/backup/versions');
+  assert.deepEqual(cachedVersions.map((v) => v.id), rebuiltVersions.map((v) => v.id));
+  const freshVersions = await request('/api/backup/versions?fresh=1');
+  assert.deepEqual(freshVersions.map((v) => v.id), rebuiltVersions.map((v) => v.id));
 
   assert.equal(cloud.prepare("SELECT count(*) AS n FROM btp_backup_versions WHERE state = 'complete'").get().n >= 1, true);
   const leakedWorkFiles = readdirSync(path.join(fixture, 'data', 'backup', 'work'))
@@ -215,7 +220,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   }
   // Server B has a newer migration that Server A's backup did not yet contain.
   writeFileSync(
-    path.join(fixtureB, 'migrations', '0015_restore_drill_probe.sql'),
+    path.join(fixtureB, 'migrations', '0099_restore_drill_probe.sql'),
     'CREATE TABLE IF NOT EXISTS restore_drill_probe (id INTEGER PRIMARY KEY);',
   );
 
@@ -330,7 +335,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   await serverA.waitFor(status => status.lastSuccess && !status.running && !status.pending, 'server A initial backup');
   await stopChild(serverA.child);
 
-  // 2. Server B (brand-new empty DATA_DIR, DIFFERENT ENCRYPTION_KEY = bb..bb, newer migration 0015).
+  // 2. Server B (brand-new empty DATA_DIR, DIFFERENT ENCRYPTION_KEY = bb..bb, newer migration 0099).
   const dataB = path.join(fixtureB, 'data-b');
   const serverB = await launchServer({ cwd: fixtureB, port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
   const preRestoreLocal = await serverB.request('/api/articles', 'POST', { title: '恢复前本地数据', content: '失败时不得丢失' });
@@ -369,7 +374,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   assert.equal(modelsResult.models.includes('gpt-test'), true);
   assert.equal(capturedAuthHeaders.at(-1), 'Bearer sk-old-server-secret-key');
 
-  // Verify newer migration 0015 was automatically applied to the restored 0014 snapshot without restart!
+  // Verify newer migration 0099 was automatically applied to the restored 0015 snapshot without restart!
   const dbBFile = globSync(path.join(dataB, 'd1/**/*.sqlite').replaceAll('\\', '/')).find(f => path.basename(f) !== 'metadata.sqlite');
   const checkB = new DatabaseSync(dbBFile, { readOnly: true });
   try {

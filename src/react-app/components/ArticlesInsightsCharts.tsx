@@ -151,8 +151,8 @@ export function ArticlesInsightsCharts({
 								暂无已分发到平台的文章
 							</div>
 						) : (
-							<div style={{ height: platformChartHeight }}>
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="w-full min-w-0" style={{ height: platformChartHeight }}>
+								<ResponsiveContainer width="100%" height={platformChartHeight} minWidth={0}>
 									<BarChart
 										data={analytics.platformCoverage}
 										layout="vertical"
@@ -248,8 +248,8 @@ export function ArticlesInsightsCharts({
 							analytics.creationTrend.length === 0 ? (
 								<EmptyBox text="暂无文章创建时间数据" />
 							) : (
-								<div style={{ height: platformChartHeight }}>
-									<ResponsiveContainer width="100%" height="100%">
+								<div className="w-full min-w-0" style={{ height: platformChartHeight }}>
+									<ResponsiveContainer width="100%" height={platformChartHeight} minWidth={0}>
 										<BarChart data={analytics.creationTrend} margin={{ top: 10, right: 16, bottom: 4, left: -12 }}>
 											<CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f3" />
 											<XAxis
@@ -281,8 +281,8 @@ export function ArticlesInsightsCharts({
 							nonZeroDepth.length === 0 ? (
 								<EmptyBox text="暂无分发深度数据" />
 							) : (
-								<div className="relative" style={{ height: platformChartHeight }}>
-									<ResponsiveContainer width="100%" height="100%">
+								<div className="relative w-full min-w-0" style={{ height: platformChartHeight }}>
+									<ResponsiveContainer width="100%" height={platformChartHeight} minWidth={0}>
 										<PieChart>
 											<Pie
 												data={nonZeroDepth}
@@ -328,8 +328,8 @@ export function ArticlesInsightsCharts({
 						) : analytics.topTags.length === 0 ? (
 							<EmptyBox text="文章暂未设置标签" />
 						) : (
-							<div style={{ height: tagsChartHeight }}>
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="w-full min-w-0" style={{ height: tagsChartHeight }}>
+								<ResponsiveContainer width="100%" height={tagsChartHeight} minWidth={0}>
 									<BarChart
 										data={analytics.topTags}
 										layout="vertical"

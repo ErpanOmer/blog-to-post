@@ -158,10 +158,10 @@ export function BackupSettingsPanel() {
 		scopesDirtyRef.current = scopesDirty;
 	}, [scopesDirty]);
 
-	const loadVersions = useCallback(async () => {
+	const loadVersions = useCallback(async (options?: { fresh?: boolean }) => {
 		setLoadingVersions(true);
 		try {
-			const items = await getBackupVersions();
+			const items = await getBackupVersions(options);
 			setVersions(items);
 			setVersionsError(null);
 		} catch (cause) {
@@ -208,7 +208,7 @@ export function BackupSettingsPanel() {
 			if (next.configured) {
 				if (forceAll || changed) {
 					versionsSyncKeyRef.current = syncKey;
-					await loadVersions();
+					await loadVersions({ fresh: forceAll });
 				}
 			} else {
 				versionsSyncKeyRef.current = null;

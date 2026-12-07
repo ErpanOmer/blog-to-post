@@ -62,7 +62,7 @@ export function ArticlesView({ articles, onViewDetail, onEdit, onDelete, onDelet
 
   useEffect(() => {
     let cancelled = false;
-    void getPlatformAccounts()
+    void getPlatformAccounts(undefined, { includeToken: false })
       .then((accounts) => {
         if (cancelled) return;
         setPublicationAccountNames(new Map(

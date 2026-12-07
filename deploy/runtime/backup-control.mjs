@@ -4,11 +4,14 @@ function reply(data, status = 200) {
 
 export function createBackupControl(manager) {
   return async (request) => {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     try {
       if (request.method === 'GET' && pathname === '/status') return reply(manager.status());
       if (request.method === 'GET' && pathname === '/overview') return reply(manager.overview());
-      if (request.method === 'GET' && pathname === '/versions') return reply(await manager.listVersions());
+      if (request.method === 'GET' && pathname === '/versions') {
+        return reply(await manager.listVersions({ fresh: url.searchParams.get('fresh') === '1' }));
+      }
       if (request.method !== 'POST') return reply({ message: '请求不支持' }, 405);
       const body = await request.json().catch(() => null);
       if (!body || typeof body !== 'object') return reply({ message: '请求内容无效' }, 400);

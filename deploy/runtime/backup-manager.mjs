@@ -26,6 +26,7 @@ export function chinaDate(now = Date.now()) {
 
 const AUTO_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const AUTO_PRUNE_RETRY_MS = 30 * 60 * 1000;
+const VERSIONS_CACHE_TTL_MS = 60 * 1000;
 
 export class BackupManager {
   constructor({ dataDir, dbPath, encryptionKey, defaultDatabaseId = null, runtimeEnv = process.env, callbacks, storeFactory = (config) => new D1BackupStore(config) }) {
@@ -62,6 +63,19 @@ export class BackupManager {
     this.pruneRetryAfter = 0;
     this.ticking = false;
     this.timer = null;
+    this.versionsCache = null;
+    this.versionsCacheAt = 0;
+    this.versionsInflight = null;
+  }
+
+  invalidateVersionsCache(nextVersions = null) {
+    if (Array.isArray(nextVersions)) {
+      this.versionsCache = nextVersions;
+      this.versionsCacheAt = Date.now();
+    } else {
+      this.versionsCache = null;
+      this.versionsCacheAt = 0;
+    }
   }
 
   async cleanupOrphanedWorkFiles() {
@@ -119,6 +133,7 @@ export class BackupManager {
       }
       await atomicWrite(this.configPath, sealLocalConfig(this.encryptionKey, candidate));
       this.config = candidate;
+      this.invalidateVersionsCache();
       this.state.pending = true;
       this.state.lastError = null;
       await this.saveState();
@@ -196,6 +211,7 @@ export class BackupManager {
     await store.deleteVersion(versionId);
     this.state.cloudBytes = store.sizeBytes;
     const remaining = await store.listVersions();
+    this.invalidateVersionsCache(remaining);
     if (this.state.lastVersionId === versionId) {
       const latest = remaining[0] ?? null;
       if (latest) {
@@ -248,6 +264,7 @@ export class BackupManager {
     this.state.lastError = null;
     this.state.pendingDailyCount = 0;
     this.state.cloudBytes = store.sizeBytes;
+    this.invalidateVersionsCache(mode === 'clear_only' ? [] : null);
     if (mode === 'clear_only') {
       this.state.paused = true;
       this.state.pending = false;
@@ -263,8 +280,27 @@ export class BackupManager {
     return { accepted: true, status: this.status() };
   }
 
-  async listVersions() {
-    return await this.store().listVersions();
+  async listVersions({ fresh = false } = {}) {
+    if (!fresh && this.versionsCache && Date.now() - this.versionsCacheAt < VERSIONS_CACHE_TTL_MS) {
+      return this.versionsCache;
+    }
+    if (!fresh && this.versionsInflight) {
+      return await this.versionsInflight;
+    }
+    const promise = this.store().listVersions().then((versions) => {
+      if (this.config) this.invalidateVersionsCache(versions);
+      return versions;
+    });
+    if (!fresh) {
+      this.versionsInflight = promise;
+    }
+    try {
+      return await promise;
+    } finally {
+      if (this.versionsInflight === promise) {
+        this.versionsInflight = null;
+      }
+    }
   }
 
   runtimeSnapshot() {
@@ -299,6 +335,7 @@ export class BackupManager {
       });
       await store.commitVersion(version.id);
       await store.prune();
+      this.invalidateVersionsCache();
       this.state.lastPrunedAt = Date.now();
       this.state.lastSuccess = Date.now();
       if (!this.state.lastSnapshotAt || version.createdAt >= this.state.lastSnapshotAt) {
@@ -457,6 +494,7 @@ export class BackupManager {
         this.dirtyAt = Date.now();
         this.state.lastError = null;
         this.state.lastRestore = { versionId, completedAt: Date.now() };
+        this.invalidateVersionsCache();
         await this.saveState();
         return { success: true };
       } catch (error) {
@@ -514,6 +552,7 @@ export class BackupManager {
           await this.callbacks.restore({ destination, runtime: result.runtime, version: result.version });
           await atomicWrite(this.configPath, sealLocalConfig(this.encryptionKey, candidate));
           this.config = candidate;
+          this.invalidateVersionsCache();
           await this.clearPendingDailyFiles();
           const latestId = await store.latestVersionId();
           const restoredScopes = normalizeScopes(result.version.manifest?.scopes ?? this.state.scopes);
@@ -613,6 +652,7 @@ export class BackupManager {
           try {
             const store = this.store();
             await store.prune();
+            this.invalidateVersionsCache();
             if (store.sizeBytes !== null) this.state.cloudBytes = store.sizeBytes;
             this.state.lastPrunedAt = Date.now();
             this.pruneRetryAfter = 0;

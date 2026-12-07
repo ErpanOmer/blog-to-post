@@ -36,9 +36,19 @@ const allowedTaskStatuses: PublishTaskStatus[] = ["pending", "processing", "comp
 const allowedPublicationStatuses: PublicationStatus[] = ["pending", "draft_created", "publishing", "published", "failed", "cancelled"];
 const allowedPlatforms: PlatformType[] = ["juejin", "zhihu", "wechat", "wechat_v2", "csdn", "cnblogs", "segmentfault", "51cto", "website", ""];
 
-async function pruneExpiredPublishTasks(db: D1Database): Promise<number> {
-	const cutoff = Date.now() - PUBLISH_TASK_RETENTION_MS;
-	await deletePublishTasksOlderThan(db, cutoff);
+const PUBLISH_TASK_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+let lastPublishTaskPruneAt = 0;
+
+async function pruneExpiredPublishTasks(
+	db: D1Database,
+	options?: { force?: boolean },
+): Promise<number> {
+	const now = Date.now();
+	const cutoff = now - PUBLISH_TASK_RETENTION_MS;
+	if (options?.force || now - lastPublishTaskPruneAt >= PUBLISH_TASK_PRUNE_INTERVAL_MS) {
+		await deletePublishTasksOlderThan(db, cutoff);
+		lastPublishTaskPruneAt = now;
+	}
 	return cutoff;
 }
 
@@ -183,7 +193,7 @@ app.post("/tasks", async (c) => {
 		}
 
 		const normalizedAccountConfigs = await applyGlobalPlatformPublishSettings(c.env, accountConfigs);
-		await pruneExpiredPublishTasks(c.env.DB);
+		await pruneExpiredPublishTasks(c.env.DB, { force: true });
 
 		const result = await createPublishTaskService(
 			c.env.DB,
@@ -379,7 +389,7 @@ app.post("/quick", async (c) => {
 			contentSlots,
 		}]);
 
-		await pruneExpiredPublishTasks(c.env.DB);
+		await pruneExpiredPublishTasks(c.env.DB, { force: true });
 		const result = await quickPublish(
 			c.env.DB,
 			articleId,

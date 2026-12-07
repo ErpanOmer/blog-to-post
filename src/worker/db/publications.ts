@@ -472,22 +472,57 @@ export async function clearPublishTasks(
 }
 
 export async function deletePublishTasksOlderThan(db: D1Database, cutoff: number): Promise<number> {
-  await db
-    .prepare("DELETE FROM publish_task_steps WHERE taskId IN (SELECT id FROM publish_tasks WHERE createdAt < ? AND status != 'processing')")
-    .bind(cutoff)
-    .run();
-  const result = await db
-    .prepare("DELETE FROM publish_tasks WHERE createdAt < ? AND status != 'processing'")
-    .bind(cutoff)
-    .run();
-  await db
-    .prepare("DELETE FROM publish_task_steps WHERE createdAt < ? AND taskId NOT IN (SELECT id FROM publish_tasks WHERE status = 'processing')")
-    .bind(cutoff)
-    .run();
-  await db
-    .prepare("DELETE FROM publish_task_steps WHERE taskId NOT IN (SELECT id FROM publish_tasks)")
-    .run();
-  return readChangedRows(result);
+  const [expiredTask, expiredStep, orphanStep] = await Promise.all([
+    db
+      .prepare("SELECT 1 AS found FROM publish_tasks WHERE createdAt < ? AND status != 'processing' LIMIT 1")
+      .bind(cutoff)
+      .first<{ found: number }>(),
+    db
+      .prepare("SELECT 1 AS found FROM publish_task_steps WHERE createdAt < ? LIMIT 1")
+      .bind(cutoff)
+      .first<{ found: number }>(),
+    db
+      .prepare("SELECT 1 AS found FROM publish_task_steps s LEFT JOIN publish_tasks t ON t.id = s.taskId WHERE t.id IS NULL LIMIT 1")
+      .first<{ found: number }>(),
+  ]);
+
+  if (!expiredTask && !expiredStep && !orphanStep) {
+    return 0;
+  }
+
+  const statements: D1PreparedStatement[] = [];
+  let deleteTasksResultIndex = -1;
+
+  if (expiredTask) {
+    statements.push(
+      db
+        .prepare("DELETE FROM publish_task_steps WHERE taskId IN (SELECT id FROM publish_tasks WHERE createdAt < ? AND status != 'processing')")
+        .bind(cutoff),
+    );
+    deleteTasksResultIndex = statements.length;
+    statements.push(
+      db
+        .prepare("DELETE FROM publish_tasks WHERE createdAt < ? AND status != 'processing'")
+        .bind(cutoff),
+    );
+  }
+
+  if (expiredStep) {
+    statements.push(
+      db
+        .prepare("DELETE FROM publish_task_steps WHERE createdAt < ? AND taskId NOT IN (SELECT id FROM publish_tasks WHERE status = 'processing')")
+        .bind(cutoff),
+    );
+  }
+
+  if (orphanStep || expiredTask) {
+    statements.push(
+      db.prepare("DELETE FROM publish_task_steps WHERE taskId NOT IN (SELECT id FROM publish_tasks)"),
+    );
+  }
+
+  const results = await db.batch(statements);
+  return deleteTasksResultIndex >= 0 ? readChangedRows(results[deleteTasksResultIndex]) : 0;
 }
 
 // ==================== Publish Task Step Operations ====================
@@ -729,9 +764,14 @@ export async function createOrUpdateAccountStatistics(
 
 export async function listAccountStatistics(
   db: D1Database,
-  platform?: PlatformType
+  platform?: PlatformType,
+  options?: { includeHistory?: boolean }
 ): Promise<AccountStatistics[]> {
-  let query = "SELECT * FROM account_statistics WHERE 1=1";
+  const includeHistory = options?.includeHistory === true;
+  const columns = includeHistory
+    ? "accountId, platform, totalPublished, totalDrafts, totalFailed, lastPublishedAt, lastPublishedArticleId, publishHistory, updatedAt"
+    : "accountId, platform, totalPublished, totalDrafts, totalFailed, lastPublishedAt, lastPublishedArticleId, updatedAt";
+  let query = `SELECT ${columns} FROM account_statistics WHERE 1=1`;
   const params: unknown[] = [];
 
   if (platform) {
@@ -749,12 +789,19 @@ export async function listAccountStatistics(
     totalFailed: number;
     lastPublishedAt: number | null;
     lastPublishedArticleId: string | null;
-    publishHistory: string | null;
+    publishHistory?: string | null;
     updatedAt: number;
   }>();
 
   return (result.results ?? []).map(row => ({
-    ...row,
-    publishHistory: row.publishHistory ? JSON.parse(row.publishHistory) : [],
+    accountId: row.accountId,
+    platform: row.platform,
+    totalPublished: row.totalPublished,
+    totalDrafts: row.totalDrafts,
+    totalFailed: row.totalFailed,
+    lastPublishedAt: row.lastPublishedAt,
+    lastPublishedArticleId: row.lastPublishedArticleId,
+    updatedAt: row.updatedAt,
+    publishHistory: includeHistory && row.publishHistory ? JSON.parse(row.publishHistory) : [],
   }));
 }

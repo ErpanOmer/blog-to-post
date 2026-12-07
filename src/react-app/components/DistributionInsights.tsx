@@ -341,8 +341,8 @@ export function DistributionInsights({
 			</div>
 			) : null}
 
-			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-				<Card className="border-design-border bg-white">
+			<div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+				<Card className="min-w-0 border-design-border bg-white">
 					<CardHeader className="pb-2">
 						<div className="flex flex-wrap items-start justify-between gap-2">
 							<div className="space-y-1">
@@ -385,8 +385,8 @@ export function DistributionInsights({
 								当前时间范围内暂无耗时统计
 							</div>
 						) : (
-							<div style={{ height: durationChartHeight }}>
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="w-full min-w-0 overflow-hidden" style={{ height: durationChartHeight }}>
+								<ResponsiveContainer width="100%" height={durationChartHeight} minWidth={0}>
 									<BarChart
 										data={durationChartData}
 										layout="vertical"
@@ -439,7 +439,7 @@ export function DistributionInsights({
 					</CardContent>
 				</Card>
 
-				<Card className="border-design-border bg-white">
+				<Card className="min-w-0 border-design-border bg-white">
 					<CardHeader className="space-y-1 pb-2">
 						<CardTitle className="text-base">
 							{dimension === "platform" ? "各平台分发产出与结果" : "各账号分发产出与结果"}
@@ -452,8 +452,8 @@ export function DistributionInsights({
 								当前时间范围内暂无分发产出记录
 							</div>
 						) : (
-							<div style={{ height: outcomeChartHeight }}>
-								<ResponsiveContainer width="100%" height="100%">
+							<div className="w-full min-w-0 overflow-hidden" style={{ height: outcomeChartHeight }}>
+								<ResponsiveContainer width="100%" height={outcomeChartHeight} minWidth={0}>
 									<BarChart
 										data={outcomeChartData}
 										layout="vertical"

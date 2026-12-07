@@ -161,7 +161,7 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 900
     assert.equal(Buffer.concat(draftChunks.map(chunk => Buffer.from(chunk.data, 'base64'))).toString('utf8'), migratedContent);
   } finally { unified.close(); }
 
-  writeFileSync(path.join(fixture, 'migrations/0015_deliberate_failure.sql'), 'ALTER TABLE articles ADD COLUMN rollback_probe TEXT; SELECT * FROM nonexistent_probe_table;');
+  writeFileSync(path.join(fixture, 'migrations/0099_deliberate_failure.sql'), 'ALTER TABLE articles ADD COLUMN rollback_probe TEXT; SELECT * FROM nonexistent_probe_table;');
   launch();
   const code = await new Promise(resolve => child.once('exit', resolve));
   assert.notEqual(code, 0);
@@ -171,7 +171,20 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 900
   try {
     assert.equal(db.prepare('PRAGMA table_info(articles)').all().some(c => c.name === 'rollback_probe'), false);
     assert.equal(db.prepare('SELECT count(*) n FROM articles').get().n, 1);
-    assert.equal(db.prepare('SELECT count(*) n FROM d1_migrations').get().n, 14);
+    assert.equal(db.prepare('SELECT count(*) n FROM d1_migrations').get().n, 15);
+    const indexNames = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((row) => row.name));
+    for (const expectedIndex of [
+      'idx_articles_createdAt',
+      'idx_article_publications_updatedAt_createdAt',
+      'idx_publish_tasks_createdAt',
+      'idx_publish_task_steps_taskId_stepNumber',
+    ]) {
+      assert.equal(indexNames.has(expectedIndex), true, `Missing index ${expectedIndex}`);
+    }
+    const articlesPlan = db.prepare('EXPLAIN QUERY PLAN SELECT id FROM articles ORDER BY createdAt DESC').all().map((r) => r.detail).join(' | ');
+    assert.equal(articlesPlan.includes('TEMP B-TREE'), false, `Unexpected temp B-tree for articles: ${articlesPlan}`);
+    const publicationsPlan = db.prepare('EXPLAIN QUERY PLAN SELECT id FROM article_publications ORDER BY updatedAt DESC, createdAt DESC').all().map((r) => r.detail).join(' | ');
+    assert.equal(publicationsPlan.includes('TEMP B-TREE'), false, `Unexpected temp B-tree for article_publications: ${publicationsPlan}`);
   } finally { db.close(); }
 });
 

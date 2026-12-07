@@ -95,7 +95,7 @@ export function ArticlePublicationStatus({
 		try {
 			const [pubs, accounts] = await Promise.all([
 				getArticlePublications(articleId),
-				getPlatformAccounts(),
+				getPlatformAccounts(undefined, { includeToken: false }),
 			]);
 			setLoadedPublications([...pubs].sort((a, b) => b.updatedAt - a.updatedAt));
 

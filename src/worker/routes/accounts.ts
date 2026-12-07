@@ -96,14 +96,17 @@ function resolveAuthTokenForUpdate(payload: {
 // Get all account statistics
 app.get("/statistics", async (c) => {
     const platform = c.req.query("platform") as PlatformType | undefined;
-    const stats = await listAccountStatistics(c.env.DB, platform);
+    const includeHistory = c.req.query("includeHistory") === "1" || c.req.query("includeHistory") === "true";
+    const stats = await listAccountStatistics(c.env.DB, platform, { includeHistory });
     return c.json(stats);
 });
 
 // List accounts
 app.get("/", async (c) => {
     const platform = c.req.query("platform") as PlatformType | undefined;
-    const accounts = await listPlatformAccounts(c.env.DB, platform, c.env.ENCRYPTION_KEY);
+    const includeTokenParam = c.req.query("includeToken");
+    const includeToken = includeTokenParam !== "0" && includeTokenParam !== "false";
+    const accounts = await listPlatformAccounts(c.env.DB, platform, c.env.ENCRYPTION_KEY, { includeToken });
     return c.json(accounts);
 });
 

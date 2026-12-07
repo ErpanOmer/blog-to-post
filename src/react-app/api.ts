@@ -139,8 +139,9 @@ export async function getBackupOverview(): Promise<BackupOverview> {
 	return parseJson<BackupOverview>(await fetch("/api/backup/overview", { cache: "no-store" }));
 }
 
-export async function getBackupVersions(): Promise<BackupVersion[]> {
-	return parseJson<BackupVersion[]>(await fetch("/api/backup/versions", { cache: "no-store" }));
+export async function getBackupVersions(options?: { fresh?: boolean }): Promise<BackupVersion[]> {
+	const url = options?.fresh ? "/api/backup/versions?fresh=1" : "/api/backup/versions";
+	return parseJson<BackupVersion[]>(await fetch(url, { cache: "no-store" }));
 }
 
 export interface BackupDiscoverResult {
@@ -500,8 +501,15 @@ export type VerifyAccountResult = {
 	};
 };
 
-export async function getPlatformAccounts(platform?: PlatformType): Promise<PlatformAccount[]> {
-	const url = platform ? `/api/accounts?platform=${platform}` : "/api/accounts";
+export async function getPlatformAccounts(
+	platform?: PlatformType,
+	options?: { includeToken?: boolean },
+): Promise<PlatformAccount[]> {
+	const params = new URLSearchParams();
+	if (platform) params.set("platform", platform);
+	if (options?.includeToken === false) params.set("includeToken", "0");
+	const query = params.toString();
+	const url = query ? `/api/accounts?${query}` : "/api/accounts";
 	return parseJson<PlatformAccount[]>(await fetch(url));
 }
 

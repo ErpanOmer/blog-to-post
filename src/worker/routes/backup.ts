@@ -17,8 +17,9 @@ app.all("/*", async (c) => {
 			return c.json({ message: "请求来源无效" }, 403);
 		}
 	}
-	const path = new URL(c.req.url).pathname.replace(/^\/api\/backup/, "") || "/";
-	const response = await control.fetch(`http://backup-control${path}`, {
+	const url = new URL(c.req.url);
+	const path = url.pathname.replace(/^\/api\/backup/, "") || "/";
+	const response = await control.fetch(`http://backup-control${path}${url.search}`, {
 		method: c.req.method,
 		headers: { "Content-Type": "application/json" },
 		body: c.req.method === "GET" ? undefined : await c.req.text(),

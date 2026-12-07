@@ -4,6 +4,7 @@ import type { Env, PlatformType, GenerateCoverInput } from "@/worker/types";
 import { canTransition } from "@/worker/services/distribution";
 import {
 	listArticles,
+	searchArticles,
 	getArticle,
 	createArticle,
 	updateArticle,
@@ -117,13 +118,7 @@ app.get("/search", async (c) => {
 	if (!query) {
 		return c.json([]);
 	}
-	const articles = await listArticles(c.env.DB);
-	const lowered = query.toLowerCase();
-	const filtered = articles.filter((article) =>
-		article.title.toLowerCase().includes(lowered)
-		|| article.content.toLowerCase().includes(lowered)
-		|| article.summary?.toLowerCase().includes(lowered),
-	);
+	const filtered = await searchArticles(c.env.DB, query);
 	return c.json(filtered);
 });
 

@@ -30,8 +30,34 @@ function mapArticle(row: ArticleRow): Article {
 	};
 }
 
+const ARTICLE_LIST_COLUMNS = "id, title, content, summary, tags, coverImage, platform, status, publishedAt, draftId, createdAt, updatedAt";
+
+function escapeLikePattern(value: string): string {
+	return value.replace(/[\\%_]/g, "\\$&");
+}
+
 export async function listArticles(db: D1Database): Promise<Article[]> {
-	const result = await db.prepare("SELECT * FROM articles ORDER BY createdAt DESC").all<ArticleRow>();
+	const result = await db
+		.prepare(`SELECT ${ARTICLE_LIST_COLUMNS} FROM articles ORDER BY createdAt DESC`)
+		.all<ArticleRow>();
+	return (result.results ?? []).map(mapArticle);
+}
+
+export async function searchArticles(db: D1Database, query: string): Promise<Article[]> {
+	const trimmed = query.trim();
+	if (!trimmed) return [];
+	const pattern = `%${escapeLikePattern(trimmed)}%`;
+	const result = await db
+		.prepare(
+			`SELECT ${ARTICLE_LIST_COLUMNS} FROM articles
+			 WHERE title LIKE ? ESCAPE '\\'
+			    OR summary LIKE ? ESCAPE '\\'
+			    OR tags LIKE ? ESCAPE '\\'
+			    OR content LIKE ? ESCAPE '\\'
+			 ORDER BY createdAt DESC`,
+		)
+		.bind(pattern, pattern, pattern, pattern)
+		.all<ArticleRow>();
 	return (result.results ?? []).map(mapArticle);
 }
 
