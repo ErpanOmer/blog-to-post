@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import type { Env } from "@/worker/types";
 import { runDailyCron } from "@/worker/cron";
 import { processScheduledTasks } from "@/worker/services/publish";
+import { deletePublishTasksOlderThan, PUBLISH_TASK_RETENTION_MS } from "@/worker/db/publications";
 import { setAccountServiceRuntimeEnv } from "@/worker/accounts/registry";
 
 import articlesApp from "@/worker/routes/articles";
@@ -100,8 +101,9 @@ export default {
 	scheduled: async (event: ScheduledController, env: Env, ctx: ExecutionContext) => {
 		setAccountServiceRuntimeEnv(env);
 
-		// Idempotent and cheap on every cadence: pick up publish tasks whose
-		// scheduleTime is due.
+		// Idempotent and cheap on every cadence: prune expired >7d task logs
+		// and pick up publish tasks whose scheduleTime is due.
+		await deletePublishTasksOlderThan(env.DB, Date.now() - PUBLISH_TASK_RETENTION_MS);
 		await processScheduledTasks(env.DB, {
 			encryptionKey: env.ENCRYPTION_KEY,
 			env,

@@ -24,6 +24,9 @@ export function chinaDate(now = Date.now()) {
   return new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+const AUTO_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AUTO_PRUNE_RETRY_MS = 30 * 60 * 1000;
+
 export class BackupManager {
   constructor({ dataDir, dbPath, encryptionKey, defaultDatabaseId = null, runtimeEnv = process.env, callbacks, storeFactory = (config) => new D1BackupStore(config) }) {
     this.dataDir = dataDir;
@@ -47,6 +50,7 @@ export class BackupManager {
       scopes: { ...DEFAULT_BACKUP_SCOPES },
       paused: false,
       lastBackupSummary: null,
+      lastPrunedAt: null,
     };
     this.job = null;
     this.configuring = false;
@@ -55,6 +59,7 @@ export class BackupManager {
     this.lastFingerprint = null;
     this.dirtyAt = null;
     this.retryAfter = 0;
+    this.pruneRetryAfter = 0;
     this.ticking = false;
     this.timer = null;
   }
@@ -294,6 +299,7 @@ export class BackupManager {
       });
       await store.commitVersion(version.id);
       await store.prune();
+      this.state.lastPrunedAt = Date.now();
       this.state.lastSuccess = Date.now();
       if (!this.state.lastSnapshotAt || version.createdAt >= this.state.lastSnapshotAt) {
         this.state.lastSnapshotAt = version.createdAt;
@@ -515,6 +521,7 @@ export class BackupManager {
           this.state.paused = false;
           this.state.lastError = null;
           this.state.cloudBytes = store.sizeBytes;
+          this.state.lastPrunedAt = Date.now();
           this.state.pendingDailyCount = 0;
           this.state.lastRestore = { versionId: targetVersionId, completedAt: Date.now() };
           if (targetVersionId === latestId) {
@@ -597,6 +604,22 @@ export class BackupManager {
           if (!pending) this.dirtyAt = null;
           const kind = pending || !unified ? 'daily' : 'realtime';
           this.run(kind, pending).catch(() => { this.dirtyAt = Date.now(); this.retryAfter = Date.now() + 30000; });
+        } else if (
+          !this.job
+          && !this.configuring
+          && Date.now() >= this.pruneRetryAfter
+          && Date.now() - (this.state.lastPrunedAt ?? 0) >= AUTO_PRUNE_INTERVAL_MS
+        ) {
+          try {
+            const store = this.store();
+            await store.prune();
+            if (store.sizeBytes !== null) this.state.cloudBytes = store.sizeBytes;
+            this.state.lastPrunedAt = Date.now();
+            this.pruneRetryAfter = 0;
+            await this.saveState();
+          } catch {
+            this.pruneRetryAfter = Date.now() + AUTO_PRUNE_RETRY_MS;
+          }
         }
       } catch {
         this.state.lastError = '备份变更监听失败';

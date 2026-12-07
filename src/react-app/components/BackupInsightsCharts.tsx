@@ -87,7 +87,8 @@ export function BackupInsightsCharts({
 	const categoryChartData = useMemo(
 		() =>
 			overview.categories.map((cat) => {
-				const enabled = Boolean(draftScopes[cat.key]);
+				const backupSupported = cat.backupSupported !== false && cat.key !== "task_logs";
+				const enabled = backupSupported && Boolean(draftScopes[cat.key]);
 				return {
 					key: cat.key,
 					name: cat.label,
@@ -95,6 +96,7 @@ export function BackupInsightsCharts({
 					kb: Number((cat.bytes / 1024).toFixed(1)),
 					records: cat.records,
 					enabled,
+					backupSupported,
 					color: enabled ? CATEGORY_COLORS[cat.key] : EXCLUDED_COLOR,
 				};
 			}),
@@ -178,8 +180,12 @@ export function BackupInsightsCharts({
 									<Tooltip
 										contentStyle={tooltipStyle}
 										formatter={(value, _name, item) => {
-											const payload = item?.payload as { records?: number; enabled?: boolean } | undefined;
-											const statusText = payload?.enabled ? "纳入备份" : "已排除";
+											const payload = item?.payload as { records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
+											const statusText = payload?.backupSupported === false
+												? "不纳入备份"
+												: payload?.enabled
+													? "纳入备份"
+													: "已排除";
 											return [
 												`${formatBytes(Number(value ?? 0))}（${payload?.records ?? 0} 条 · ${statusText}）`,
 												String(item?.name ?? ""),
@@ -269,8 +275,12 @@ export function BackupInsightsCharts({
 								<Tooltip
 									contentStyle={tooltipStyle}
 									formatter={(_value, _name, item) => {
-										const payload = item?.payload as { bytes?: number; records?: number; enabled?: boolean } | undefined;
-										const tag = payload?.enabled ? "纳入备份" : "已排除";
+										const payload = item?.payload as { bytes?: number; records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
+										const tag = payload?.backupSupported === false
+											? "不纳入备份"
+											: payload?.enabled
+												? "纳入备份"
+												: "已排除";
 										return [
 											metricMode === "bytes"
 												? `${formatBytes(payload?.bytes ?? 0)}（${payload?.records ?? 0} 条 · ${tag}）`

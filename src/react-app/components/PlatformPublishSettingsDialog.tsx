@@ -30,7 +30,7 @@ export function PlatformPublishSettingsDialog({
 							: "这里会继承全局默认值，但只影响当前这一次发布任务，不会反向修改全局设置。"}
 					</DialogDescription>
 				</DialogHeader>
-				<div className="overflow-y-auto pr-1">
+				<div className="min-h-0 flex-1 overflow-y-auto pr-1">
 					<PlatformPublishSettingsPanel
 						initialPlatform={initialPlatform}
 						initialSettings={initialSettings}

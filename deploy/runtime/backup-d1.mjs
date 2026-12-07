@@ -4,6 +4,8 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 const ACCOUNT_ID = /^[a-f0-9]{32}$/i;
 const DATABASE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const BACKUP_FORMAT = 'blog-to-post-backup-v2';
+export const DAILY_BACKUP_RETENTION_DAYS = 7;
+export const DAILY_BACKUP_RETENTION_MS = DAILY_BACKUP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 function encodeChunk(bytes) {
   const compressed = gzipSync(bytes);
@@ -230,7 +232,7 @@ export class D1BackupStore {
   }
 
   async prune(now = Date.now()) {
-    const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    const cutoff = now - DAILY_BACKUP_RETENTION_MS;
     const stale = "id NOT IN (SELECT version_id FROM btp_backup_head) AND ((state IN ('uploading', 'staged') AND created_at < ?) OR (state = 'complete' AND (kind = 'realtime' OR created_at < ?)))";
     await this.batch([
       { sql: `DELETE FROM btp_backup_refs WHERE version_id IN (SELECT id FROM btp_backup_versions WHERE ${stale})`, params: [now - 24 * 60 * 60 * 1000, cutoff] },

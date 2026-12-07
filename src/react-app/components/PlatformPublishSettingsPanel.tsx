@@ -43,6 +43,13 @@ const platformDescriptions: Record<PublishablePlatformType, string> = {
 	website: "个人网站 D1 Blog 发布与管理，图片地址保持原文链接。",
 };
 
+function formatSlotStats(value: string): string {
+	const trimmed = value.trim();
+	if (!trimmed) return "未配置";
+	const lines = value.split(/\r?\n/).length;
+	return `${lines} 行 · ${value.length} 字符`;
+}
+
 export function PlatformPublishSettingsPanel({
 	initialPlatform = "juejin",
 	initialSettings,
@@ -145,8 +152,8 @@ export function PlatformPublishSettingsPanel({
 	}
 
 	return (
-		<div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-			<Card className="h-fit">
+		<div className="grid items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+			<Card className="h-fit lg:sticky lg:top-4">
 				<CardHeader className="pb-3">
 					<CardTitle className="flex items-center gap-2 text-base">
 						<Settings2 className="h-4 w-4 text-brand-500" />
@@ -249,36 +256,45 @@ export function PlatformPublishSettingsPanel({
 						</div>
 					</div>
 
-					<div className="grid gap-4 xl:grid-cols-2">
+					<div className="space-y-5">
 						<div className="space-y-2">
-							<div className="flex items-center justify-between">
+							<div className="flex items-center justify-between gap-2">
 								<Label htmlFor={`${activePlatform}-header-slot`} className="text-[13px] font-medium text-design-text">
 									HEADER_SLOT
 								</Label>
-								{activeSetting.useCoverImageAsHeader ? (
-									<span className="text-[12px] text-design-neutral">已由封面图接管</span>
-								) : null}
+								<span className="text-[12px] tabular-nums text-design-neutral">
+									{activeSetting.useCoverImageAsHeader
+										? "已由封面图接管"
+										: formatSlotStats(activeSetting.headerSlot)}
+								</span>
 							</div>
 							<Textarea
 								id={`${activePlatform}-header-slot`}
+								rows={8}
 								value={activeSetting.headerSlot}
 								onChange={(event) => updateActiveSetting("headerSlot", event.target.value)}
 								disabled={activeSetting.useCoverImageAsHeader}
 								placeholder="默认留空。填写后会插入到文章最前面，也可配合 {{HEADER_SLOT}} 指定位置。"
-								className="min-h-[180px] font-mono text-[13px] leading-5"
+								className="min-h-[200px] resize-y font-mono text-[13px] leading-6"
 							/>
 						</div>
 
 						<div className="space-y-2">
-							<Label htmlFor={`${activePlatform}-footer-slot`} className="text-[13px] font-medium text-design-text">
-								FOOTER_SLOT
-							</Label>
+							<div className="flex items-center justify-between gap-2">
+								<Label htmlFor={`${activePlatform}-footer-slot`} className="text-[13px] font-medium text-design-text">
+									FOOTER_SLOT
+								</Label>
+								<span className="text-[12px] tabular-nums text-design-neutral">
+									{formatSlotStats(activeSetting.footerSlot)}
+								</span>
+							</div>
 							<Textarea
 								id={`${activePlatform}-footer-slot`}
+								rows={16}
 								value={activeSetting.footerSlot}
 								onChange={(event) => updateActiveSetting("footerSlot", event.target.value)}
 								placeholder="默认留空。填写后会插入到文章最底部，也可配合 {{FOOTER_SLOT}} 指定位置。"
-								className="min-h-[180px] font-mono text-[13px] leading-5"
+								className="min-h-[380px] resize-y font-mono text-[13px] leading-6"
 							/>
 						</div>
 					</div>

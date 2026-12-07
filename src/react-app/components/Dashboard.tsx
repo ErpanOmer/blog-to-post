@@ -1,5 +1,15 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   AlertCircle,
   ArrowRight,
   BarChart3,
@@ -23,6 +33,7 @@ import type { AccountStatistics, ArticlePublication, PublicationStatus, PublishT
 import { PlatformBadge, PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { DashboardInsights } from "@/react-app/components/DashboardInsights";
 import { getPlatformBrand, getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
+import { buildAccountAnalytics, buildPlatformAnalytics } from "@/react-app/utils/publish-analytics";
 import { PUBLISHABLE_PLATFORMS, isPublishablePlatform } from "@/shared/platform-settings";
 import type { PublishablePlatformType } from "@/shared/types";
 
@@ -279,6 +290,9 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
         minutes: Math.round((getTaskDuration(task) / 60000) * 10) / 10,
       }));
 
+    const platformAnalytics = buildPlatformAnalytics(publications, accounts);
+    const accountAnalytics = buildAccountAnalytics(accounts, publications, accountStats);
+
     return {
       totalArticles,
       totalFormalPublished,
@@ -287,6 +301,8 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
       totalFailed,
       activePlatforms,
       platformRows,
+      platformAnalytics,
+      accountAnalytics,
       recentActivity,
       recentPublishedLinks,
       trend,
@@ -402,6 +418,8 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
         }}
         taskDurations={summary.recentTaskDurations}
         averageDurationMinutes={Math.round((summary.averageTaskDuration / 60000) * 10) / 10}
+        platformAnalytics={summary.platformAnalytics}
+        accountAnalytics={summary.accountAnalytics}
       />
 
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1.2fr)_minmax(420px,0.8fr)]">
@@ -442,26 +460,44 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
           </CardHeader>
           <CardContent>
             <div className="grid gap-3 lg:grid-cols-[1fr_180px]">
-              <div className="flex h-56 items-end gap-1.5 rounded-xl border border-design-border bg-design-background p-3 sm:gap-2">
-                {summary.trend.days.map((day) => {
-                  const total = day.published + day.drafts + day.failed;
-                  const height = total > 0 ? Math.max(12, (total / summary.trend.max) * 100) : 5;
-                  const compact = trendRange === 30;
-                  return (
-                    <div key={day.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                      <div
-                        className="flex w-full max-w-8 flex-col justify-end overflow-hidden rounded-t-lg bg-design-border shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]"
-                        style={{ height: `${height}%` }}
-                        title={`${day.label}: 正式 ${day.published} / 草稿 ${day.drafts} / 失败 ${day.failed}`}
-                      >
-                        {day.failed > 0 ? <div className="bg-rose-400" style={{ height: `${(day.failed / Math.max(total, 1)) * 100}%` }} /> : null}
-                        {day.drafts > 0 ? <div className="bg-amber-400" style={{ height: `${(day.drafts / Math.max(total, 1)) * 100}%` }} /> : null}
-                        {day.published > 0 ? <div className="bg-emerald-500" style={{ height: `${(day.published / Math.max(total, 1)) * 100}%` }} /> : null}
-                      </div>
-                      {!compact || day.key.endsWith("01") || day.label.endsWith("01") ? <span className="text-[10px] text-design-neutral">{day.label}</span> : null}
-                    </div>
-                  );
-                })}
+              <div className="h-64 rounded-xl border border-design-border bg-white p-3">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.trend.days} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f3" />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 10, fill: "#9c9c9c" }}
+                      interval={trendRange === 30 ? 4 : "preserveStartEnd"}
+                      tickLine={false}
+                      axisLine={{ stroke: "#e8e8ec" }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 10, fill: "#9c9c9c" }}
+                      tickLine={false}
+                      axisLine={false}
+                      width={36}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        borderRadius: 8,
+                        border: "1px solid #e8e8ec",
+                        fontSize: 12,
+                        boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+                        backgroundColor: "#ffffff",
+                      }}
+                    />
+                    <Legend
+                      verticalAlign="bottom"
+                      iconType="circle"
+                      iconSize={8}
+                      formatter={(value) => <span style={{ color: "#6b6b6b", fontSize: 11 }}>{value}</span>}
+                    />
+                    <Bar dataKey="published" name="正式发布" stackId="trend" fill="#10b981" maxBarSize={24} />
+                    <Bar dataKey="drafts" name="草稿成功" stackId="trend" fill="#f59e0b" maxBarSize={24} />
+                    <Bar dataKey="failed" name="失败" stackId="trend" fill="#ef4444" radius={[3, 3, 0, 0]} maxBarSize={24} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
               <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
                 <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-3">

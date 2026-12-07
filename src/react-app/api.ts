@@ -11,8 +11,6 @@ import type {
 	Article,
 	ArticleStatus,
 	PlatformType,
-	PromptKey,
-	PromptTemplate,
 	ProviderStatus,
 	CreateAIProviderProfileInput,
 	UpdateAIProviderProfileInput,
@@ -69,6 +67,7 @@ export interface BackupCategoryStats {
 	details: Array<{ label: string; count: number; bytes?: number }>;
 	dependsOn: BackupScopeKey[];
 	recreatable: boolean;
+	backupSupported?: boolean;
 }
 
 export interface BackupOverview {
@@ -472,20 +471,6 @@ export async function updatePlatformPublishSetting(
 			method: "PUT",
 			headers: jsonHeaders,
 			body: JSON.stringify(payload),
-		}),
-	);
-}
-
-export async function getPromptTemplates(): Promise<PromptTemplate[]> {
-	return parseJson<PromptTemplate[]>(await fetch("/api/ai/prompts"));
-}
-
-export async function updatePromptTemplate(key: PromptKey, template: string): Promise<PromptTemplate> {
-	return parseJson<PromptTemplate>(
-		await fetch(`/api/ai/prompts/${key}`, {
-			method: "PUT",
-			headers: jsonHeaders,
-			body: JSON.stringify({ template }),
 		}),
 	);
 }

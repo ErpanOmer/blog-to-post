@@ -6,9 +6,9 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { createDatabaseSnapshot, databaseFingerprint, restoreDatabaseSnapshot, snapshotParts, unlinkSqlite } from '../runtime/backup-archive.mjs';
-import { inspectDatabaseOverview, normalizeScopes } from '../runtime/backup-scopes.mjs';
+import { DEFAULT_BACKUP_SCOPES, inspectDatabaseOverview, normalizeScopes } from '../runtime/backup-scopes.mjs';
 import { openLocalConfig, sealLocalConfig } from '../runtime/backup-crypto.mjs';
-import { D1BackupStore } from '../runtime/backup-d1.mjs';
+import { DAILY_BACKUP_RETENTION_DAYS, D1BackupStore } from '../runtime/backup-d1.mjs';
 import { BackupManager, chinaDate } from '../runtime/backup-manager.mjs';
 import { prepareRecoveredDatabase } from '../runtime/backup-recovery.mjs';
 import { beginDatabaseSwap, recoverInterruptedSwap } from '../runtime/backup-swap.mjs';
@@ -211,7 +211,8 @@ test('a complete snapshot can be verified and restored without replaying schedul
         const result = new DatabaseSync(destination, { readOnly: true });
         try {
           assert.equal(result.prepare("SELECT content FROM articles WHERE id = 'a'").get().content, '正文');
-          assert.equal(result.prepare("SELECT status FROM publish_tasks WHERE id = 'task'").get().status, 'cancelled');
+          // Task logs are excluded from backups so scheduled tasks never enter snapshots.
+          assert.equal(result.prepare("SELECT count(*) AS n FROM publish_tasks").get().n, 0);
           restored = true;
         } finally { result.close(); }
       },
@@ -239,7 +240,7 @@ test('a complete snapshot can be verified and restored without replaying schedul
       accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', output: path.join(dir, 'recovered'),
     });
     const recoveredDb = new DatabaseSync(disaster.dbPath, { readOnly: true });
-    try { assert.equal(recoveredDb.prepare("SELECT status FROM publish_tasks WHERE id = 'task'").get().status, 'cancelled'); }
+    try { assert.equal(recoveredDb.prepare("SELECT count(*) AS n FROM publish_tasks").get().n, 0); }
     finally { recoveredDb.close(); }
     const recoveredEnv = await readFile(path.join(disaster.output, 'runtime.env'), 'utf8');
     assert.match(recoveredEnv, /ENVIRONMENT=production/);
@@ -331,11 +332,91 @@ test('restoreDatabaseSnapshot reports monotonic progress across all parts', asyn
   }
 });
 
-test('normalizeScopes enforces publication FK dependencies', () => {
+test('normalizeScopes enforces publication FK dependencies and permanently excludes task_logs', () => {
+  assert.equal(DEFAULT_BACKUP_SCOPES.task_logs, false);
   assert.equal(normalizeScopes({ articles: false, publications: true }).publications, false);
   assert.equal(normalizeScopes({ accounts: false, publications: true }).publications, false);
   assert.equal(normalizeScopes({ articles: true, accounts: true, publications: true }).publications, true);
+  assert.equal(normalizeScopes({ task_logs: true }).task_logs, false);
   assert.equal(normalizeScopes({ task_logs: false, caches: false }).task_logs, false);
+});
+
+test('prepareRecoveredDatabase cancels pending scheduled publish_tasks in legacy snapshots', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'blog-legacy-recover-test-'));
+  const dbPath = path.join(dir, 'legacy.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec(await readFile(new URL('../../src/worker/schema.sql', import.meta.url), 'utf8'));
+  db.exec("INSERT INTO app_storage_migrations VALUES ('legacy-kv-r2-to-d1-v1', 1, '{}');");
+  db.exec("INSERT INTO publish_tasks (id,type,status,articleIds,accountConfigs,totalSteps,createdAt,updatedAt,scheduleTime) VALUES ('legacy-task','scheduled','pending','[]','[]',1,1,1,1);");
+  db.close();
+  try {
+    prepareRecoveredDatabase(dbPath);
+    const verify = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      assert.equal(verify.prepare("SELECT status FROM publish_tasks WHERE id = 'legacy-task'").get().status, 'cancelled');
+    } finally { verify.close(); }
+  } finally {
+    assert.equal(path.dirname(dir), path.resolve(os.tmpdir()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('D1BackupStore.prune retains 7 days of daily backups and deletes older versions and orphaned chunks', async () => {
+  assert.equal(DAILY_BACKUP_RETENTION_DAYS, 7);
+  const db = new DatabaseSync(':memory:');
+  const fetchImpl = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const commands = body.batch ?? [body];
+    if (body.batch) db.exec('BEGIN');
+    try {
+      const result = commands.map(({ sql, params = [] }) => ({ success: true, results: db.prepare(sql).all(...params), meta: { size_after: 1024 } }));
+      if (body.batch) db.exec('COMMIT');
+      return new Response(JSON.stringify({ success: true, result }), { status: 200 });
+    } catch (error) {
+      if (body.batch) db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const store = new D1BackupStore({ accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token', fetchImpl });
+  const now = Date.parse('2026-12-20T00:00:00Z');
+  const DAY = 24 * 60 * 60 * 1000;
+  try {
+    await store.initialize();
+    const expired = await store.createVersion({
+      kind: 'daily',
+      capturedAt: now - 8 * DAY,
+      manifest: { format: 1, parts: 1, sqliteBytes: 10 },
+      parts: [Buffer.from('day-minus-8-exclusive')],
+    });
+    await store.commitVersion(expired.id);
+
+    // Even if head is >7 days old, prune must never delete the sole latest version.
+    await store.prune(now);
+    assert.deepEqual((await store.listVersions()).map((v) => v.id), [expired.id]);
+
+    const withinWindow = await store.createVersion({
+      kind: 'daily',
+      capturedAt: now - 6 * DAY,
+      manifest: { format: 1, parts: 1, sqliteBytes: 10 },
+      parts: [Buffer.from('day-minus-6-kept')],
+    });
+    await store.commitVersion(withinWindow.id);
+
+    const latest = await store.createVersion({
+      kind: 'daily',
+      capturedAt: now,
+      manifest: { format: 1, parts: 1, sqliteBytes: 10 },
+      parts: [Buffer.from('today-latest')],
+    });
+    await store.commitVersion(latest.id);
+
+    await store.prune(now);
+    const remainingIds = (await store.listVersions()).map((v) => v.id);
+    assert.deepEqual(remainingIds, [latest.id, withinWindow.id]);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM btp_backup_chunks').get().n, 2);
+  } finally {
+    db.close();
+  }
 });
 
 test('selective scopes prune excluded tables/caches, keep live and snapshot fingerprints equal, and ignore excluded writes', async () => {

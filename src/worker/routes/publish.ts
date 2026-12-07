@@ -17,6 +17,7 @@ import {
 	deletePublishTasks,
 	clearPublishTasks,
 	deletePublishTasksOlderThan,
+	PUBLISH_TASK_RETENTION_MS,
 } from "@/worker/db/publications";
 import { getPlatformAccount } from "@/worker/db/platform-accounts";
 import {
@@ -34,7 +35,12 @@ const app = new Hono<{ Bindings: Env }>();
 const allowedTaskStatuses: PublishTaskStatus[] = ["pending", "processing", "completed", "failed", "cancelled"];
 const allowedPublicationStatuses: PublicationStatus[] = ["pending", "draft_created", "publishing", "published", "failed", "cancelled"];
 const allowedPlatforms: PlatformType[] = ["juejin", "zhihu", "wechat", "wechat_v2", "csdn", "cnblogs", "segmentfault", "51cto", "website", ""];
-const PUBLISH_TASK_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function pruneExpiredPublishTasks(db: D1Database): Promise<number> {
+	const cutoff = Date.now() - PUBLISH_TASK_RETENTION_MS;
+	await deletePublishTasksOlderThan(db, cutoff);
+	return cutoff;
+}
 
 function parseTaskStatus(value?: string): PublishTaskStatus | undefined {
 	if (!value) return undefined;
@@ -177,6 +183,7 @@ app.post("/tasks", async (c) => {
 		}
 
 		const normalizedAccountConfigs = await applyGlobalPlatformPublishSettings(c.env, accountConfigs);
+		await pruneExpiredPublishTasks(c.env.DB);
 
 		const result = await createPublishTaskService(
 			c.env.DB,
@@ -200,7 +207,7 @@ app.post("/tasks", async (c) => {
 app.get("/tasks", async (c) => {
 	const requestId = createRequestId();
 	try {
-		await deletePublishTasksOlderThan(c.env.DB, Date.now() - PUBLISH_TASK_RETENTION_MS);
+		const cutoff = await pruneExpiredPublishTasks(c.env.DB);
 		await failStaleProcessingTasks(c.env.DB);
 		const status = parseTaskStatus(c.req.query("status"));
 		const limitRaw = c.req.query("limit");
@@ -222,7 +229,12 @@ app.get("/tasks", async (c) => {
 			});
 		}
 
-		const tasks = await listPublishTasks(c.env.DB, { status, limit: parsedLimit, offset: parsedOffset });
+		const tasks = await listPublishTasks(c.env.DB, {
+			status,
+			limit: parsedLimit,
+			offset: parsedOffset,
+			minCreatedAt: cutoff,
+		});
 		return c.json(tasks);
 	} catch (error) {
 		return jsonError(c, requestId, error, PublishErrorCodes.INVALID_REQUEST);
@@ -261,6 +273,7 @@ app.delete("/tasks", async (c) => {
 app.get("/tasks/:id", async (c) => {
 	const requestId = createRequestId();
 	try {
+		await pruneExpiredPublishTasks(c.env.DB);
 		await failStaleProcessingTasks(c.env.DB);
 		const { task, steps } = await getPublishTaskStatus(c.env.DB, c.req.param("id"));
 		return c.json({ task, steps });
@@ -322,6 +335,7 @@ app.post("/tasks/:id/cancel", async (c) => {
 app.get("/tasks/:id/steps", async (c) => {
 	const requestId = createRequestId();
 	try {
+		await pruneExpiredPublishTasks(c.env.DB);
 		await failStaleProcessingTasks(c.env.DB);
 		const steps = await listPublishTaskSteps(c.env.DB, c.req.param("id"));
 		return c.json(steps);
@@ -365,6 +379,7 @@ app.post("/quick", async (c) => {
 			contentSlots,
 		}]);
 
+		await pruneExpiredPublishTasks(c.env.DB);
 		const result = await quickPublish(
 			c.env.DB,
 			articleId,

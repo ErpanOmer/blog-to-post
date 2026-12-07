@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
   createPlatformAccount,
   deletePlatformAccount,
+  getAccountStatistics,
   getPlatformAccount,
   getPlatformAccounts,
   getPlatformPublishSettings,
+  getPublications,
   updatePlatformAccount,
   verifyPlatformAccount,
   type PlatformAccount,
   type PlatformType,
 } from "@/react-app/api";
+import type { AccountStatistics, ArticlePublication } from "@/react-app/types/publications";
+import { AccountsInsightsCharts } from "./AccountsInsightsCharts";
 import { PlatformAccountForm } from "./PlatformAccountForm";
 import { PlatformAccountList } from "./PlatformAccountList";
 import { getVerifyStaleDays } from "@/react-app/utils/account-health";
+import { buildAccountAnalytics } from "@/react-app/utils/publish-analytics";
 import { Loader2, Plus, ShieldCheck } from "lucide-react";
 import {
   PUBLISHABLE_PLATFORMS,
@@ -36,6 +41,8 @@ const platformFilters: { value: PlatformType | "all"; label: string }[] = [
 
 export function PlatformAccountsPanel() {
   const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
+  const [accountStats, setAccountStats] = useState<AccountStatistics[]>([]);
+  const [publications, setPublications] = useState<ArticlePublication[]>([]);
   const [platformSettings, setPlatformSettings] = useState<PlatformPublishSettingsMap>(() => normalizePlatformPublishSettings());
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<PlatformType | "all">("all");
@@ -58,19 +65,22 @@ export function PlatformAccountsPanel() {
   const fetchAccounts = useCallback(async () => {
     setLoading(true);
     try {
-      const platform = filter === "all" ? undefined : filter;
-      const [data, settings] = await Promise.all([
-        getPlatformAccounts(platform),
+      const [data, settings, stats, pubs] = await Promise.all([
+        getPlatformAccounts(),
         getPlatformPublishSettings(),
+        getAccountStatistics().catch(() => [] as AccountStatistics[]),
+        getPublications().catch(() => [] as ArticlePublication[]),
       ]);
       setAccounts(data);
       setPlatformSettings(normalizePlatformPublishSettings(settings));
+      setAccountStats(stats);
+      setPublications(pubs);
     } catch (error) {
       console.error("获取平台账号失败", error);
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, []);
 
   useEffect(() => {
     void fetchAccounts();
@@ -248,7 +258,15 @@ export function PlatformAccountsPanel() {
     }
   };
 
-  const filteredAccounts = filter === "all" ? accounts : accounts.filter((item) => item.platform === filter);
+  const filteredAccounts = useMemo(
+    () => (filter === "all" ? accounts : accounts.filter((item) => item.platform === filter)),
+    [accounts, filter],
+  );
+
+  const accountAnalytics = useMemo(
+    () => buildAccountAnalytics(accounts, publications, accountStats),
+    [accountStats, accounts, publications],
+  );
 
   const enabledCount = filteredAccounts.filter((item) => item.isActive).length;
   const disabledCount = filteredAccounts.length - enabledCount;
@@ -278,6 +296,15 @@ export function PlatformAccountsPanel() {
           </Button>
         </div>
       </div>
+
+      {/* Data visualization */}
+      {!loading && accounts.length > 0 ? (
+        <AccountsInsightsCharts
+          accounts={accounts}
+          accountAnalytics={accountAnalytics}
+          activeFilter={filter}
+        />
+      ) : null}
 
       {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-1.5">

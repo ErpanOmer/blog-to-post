@@ -53,7 +53,7 @@ async function json(url, method = 'GET', body) {
   return r.json();
 }
 
-test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 60000 }, async t => {
+test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 90000 }, async t => {
   t.after(stop);
   await start();
   assert.equal((await json('/api/articles')).length, 0);
@@ -64,7 +64,7 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
   assert.equal(rejectedBackupRequest.status, 403);
   const a = await json('/api/articles', 'POST', { title: '持久化验证', content: '# Unicode ✓', tags: ['测试'] });
   await json(`/api/articles/${a.id}`, 'PUT', { content: '# Unicode ✓\nUpdated' });
-  await json('/api/ai/prompts/title', 'PUT', { template: 'Persistent prompt ✓' });
+  await json('/api/settings/platform-publish/zhihu', 'PUT', { footerSlot: 'Persistent footer ✓' });
   assert.equal((await fetch(base + '/__scheduled')).status, 404);
   assert.equal((await fetch(base + '/api/missing')).status, 404);
   assert.match(await (await fetch(base + '/deep/link')).text(), /<div id="root">/);
@@ -81,7 +81,7 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
   try {
     const kv = await mf.getKVNamespace('PROMPTS');
     const bucket = await mf.getR2Bucket('DRAFTS');
-    assert.equal(await kv.get('prompt:title'), 'Persistent prompt ✓');
+    assert.equal(JSON.parse(await kv.get('settings:platform-publish')).zhihu.footerSlot, 'Persistent footer ✓');
     await kv.put('test:expiry', 'expires', { expiration: expiresAt, metadata: { label: 'test' } });
     await bucket.put('large.bin', largeObject, { httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { label: 'test' } });
     const multipart = await bucket.createMultipartUpload('multipart.bin');
@@ -101,14 +101,48 @@ test('D1 + KV + R2 survive restart; failed migration rolls back', { timeout: 600
   const migrationCode = await new Promise(resolve => migration.once('exit', resolve));
   clearTimeout(migrationTimeout);
   assert.equal(migrationCode, 0, migrationOutput);
+  // Seed an 8-day-old publish task + step, a recent 1-day-old task + step, and an orphan step
+  // while the server is stopped, then verify startup + /api/publish/tasks purges expired/orphan rows.
+  {
+    const seedDb = new DatabaseSync(unifiedDbFile);
+    const now = Date.now();
+    const eightDaysAgo = now - 8 * 24 * 60 * 60 * 1000;
+    const oneDayAgo = now - 24 * 60 * 60 * 1000;
+    try {
+      seedDb.exec('PRAGMA foreign_keys = OFF;');
+      seedDb.prepare(
+        "INSERT INTO publish_tasks (id,type,status,articleIds,accountConfigs,totalSteps,createdAt,updatedAt) VALUES ('old-task','single','completed','[]','[]',1,?,?)",
+      ).run(eightDaysAgo, eightDaysAgo);
+      seedDb.prepare(
+        "INSERT INTO publish_task_steps (id,taskId,stepNumber,platform,stepType,status,createdAt) VALUES ('old-step','old-task',1,'zhihu','publish_article','completed',?)",
+      ).run(eightDaysAgo);
+      seedDb.prepare(
+        "INSERT INTO publish_tasks (id,type,status,articleIds,accountConfigs,totalSteps,createdAt,updatedAt) VALUES ('fresh-task','single','completed','[]','[]',1,?,?)",
+      ).run(oneDayAgo, oneDayAgo);
+      seedDb.prepare(
+        "INSERT INTO publish_task_steps (id,taskId,stepNumber,platform,stepType,status,createdAt) VALUES ('fresh-step','fresh-task',1,'zhihu','publish_article','completed',?)",
+      ).run(oneDayAgo);
+      seedDb.prepare(
+        "INSERT INTO publish_task_steps (id,taskId,stepNumber,platform,stepType,status,createdAt) VALUES ('orphan-step','missing-task',1,'zhihu','publish_article','completed',?)",
+      ).run(oneDayAgo);
+      seedDb.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    } finally { seedDb.close(); }
+  }
   await start();
-  assert.equal((await json('/api/ai/prompts')).find(prompt => prompt.key === 'title').template, 'Persistent prompt ✓');
+  assert.equal((await json('/api/settings/platform-publish')).zhihu.footerSlot, 'Persistent footer ✓');
+  // Removed prompt edit endpoint must return 404.
+  assert.equal((await fetch(base + '/api/ai/prompts')).status, 404);
+  const recentTasks = await json('/api/publish/tasks');
+  assert.deepEqual(recentTasks.map((t) => t.id), ['fresh-task']);
   const migratedContent = `${'x'.repeat(220000)}✓`;
   await json(`/api/articles/${a.id}`, 'PUT', { content: migratedContent });
   assert.equal((await json(`/api/articles/${a.id}`)).content, migratedContent);
   await stop();
   const unified = new DatabaseSync(unifiedDbFile, { readOnly: true });
   try {
+    assert.equal(unified.prepare("SELECT count(*) AS n FROM publish_tasks").get().n, 1);
+    assert.equal(unified.prepare("SELECT count(*) AS n FROM publish_task_steps").get().n, 1);
+    assert.equal(unified.prepare("SELECT id FROM publish_task_steps").get().id, 'fresh-step');
     assert.equal(unified.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE kind = 'kv'").get().n, 2);
     assert.equal(unified.prepare("SELECT count(*) AS n FROM app_storage_entries WHERE kind = 'r2'").get().n, 3);
     assert.equal(unified.prepare('SELECT count(*) AS n FROM app_storage_migrations').get().n, 1);

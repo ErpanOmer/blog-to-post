@@ -28,13 +28,17 @@ import {
   clearPublishTasks,
   deletePublishTask,
   getArticles,
+  getPlatformAccounts,
+  getPublications,
   getPublishTaskSteps,
   getPublishTasks,
+  type PlatformAccount,
 } from "@/react-app/api";
+import { DistributionInsights } from "@/react-app/components/DistributionInsights";
 import { PlatformBadge, PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
 import type { Article } from "@/react-app/types";
-import type { PublishTask, PublishTaskStatus, PublishTaskStep } from "@/react-app/types/publications";
+import type { ArticlePublication, PublishTask, PublishTaskStatus, PublishTaskStep } from "@/react-app/types/publications";
 
 interface TaskWithDetails extends PublishTask {
   steps?: PublishTaskStep[];
@@ -47,6 +51,7 @@ interface DistributionStatusProps {
 }
 
 const PAGE_SIZE = 20;
+const TASK_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 const stepTypeLabels: Record<string, string> = {
   prepare_task: "准备任务",
@@ -152,6 +157,9 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
   const [tasks, setTasks] = useState<TaskWithDetails[]>([]);
   const [taskSteps, setTaskSteps] = useState<Record<string, PublishTaskStep[]>>({});
   const [articleMap, setArticleMap] = useState<Map<string, Article>>(new Map());
+  const [publications, setPublications] = useState<ArticlePublication[]>([]);
+  const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
+  const [isMetaLoading, setIsMetaLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -171,8 +179,21 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
   }, [articleMap]);
 
   const loadMetadata = useCallback(async () => {
-    const allArticles = await getArticles();
-    setArticleMap(new Map(allArticles.map((article) => [article.id, article])));
+    setIsMetaLoading(true);
+    try {
+      const [allArticles, allPublications, allAccounts] = await Promise.all([
+        getArticles(),
+        getPublications(),
+        getPlatformAccounts(),
+      ]);
+      setArticleMap(new Map(allArticles.map((article) => [article.id, article])));
+      setPublications(allPublications);
+      setAccounts(allAccounts);
+    } catch (error) {
+      console.error("加载分发统计元数据失败", error);
+    } finally {
+      setIsMetaLoading(false);
+    }
   }, []);
 
   const loadTasks = useCallback(async (mode: "reset" | "append" = "reset") => {
@@ -287,19 +308,24 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
     onDeepLinkHandled?.();
   }, [initialTaskId, onDeepLinkHandled, openTaskDetail, tasks]);
 
+  const visibleTasks = useMemo(() => {
+    const cutoff = now - TASK_RETENTION_MS;
+    return tasks.filter((task) => task.status === "processing" || task.createdAt >= cutoff);
+  }, [now, tasks]);
+
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
-    const task = tasks.find((item) => item.id === selectedTaskId);
+    const task = visibleTasks.find((item) => item.id === selectedTaskId);
     if (!task) return null;
     return { ...task, steps: taskSteps[selectedTaskId] };
-  }, [selectedTaskId, taskSteps, tasks]);
+  }, [selectedTaskId, taskSteps, visibleTasks]);
 
   const summary = useMemo(() => ({
-    total: tasks.length,
-    running: tasks.filter((task) => task.status === "processing").length,
-    completed: tasks.filter((task) => task.status === "completed").length,
-    failed: tasks.filter((task) => task.status === "failed" || task.status === "cancelled").length,
-  }), [tasks]);
+    total: visibleTasks.length,
+    running: visibleTasks.filter((task) => task.status === "processing").length,
+    completed: visibleTasks.filter((task) => task.status === "completed").length,
+    failed: visibleTasks.filter((task) => task.status === "failed" || task.status === "cancelled").length,
+  }), [visibleTasks]);
 
   const summaryCards = [
     { label: "当前加载", value: summary.total, icon: Layers, color: "text-design-textSecondary" },
@@ -315,7 +341,7 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
           <div>
             <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[11px] font-medium text-brand-700">
               <CircleDotDashed className="h-3.5 w-3.5" />
-              自动保留最近 7 天任务，旧任务会在进入页面时清理
+              系统仅保留最近 7 天发布任务与步骤日志，超期记录后台自动删除（不纳入云端备份）
             </div>
             <h1 className="font-display text-2xl font-semibold tracking-normal text-design-text">分发任务中心</h1>
             <p className="mt-1.5 max-w-2xl text-[13px] leading-6 text-design-textSecondary">
@@ -324,17 +350,24 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void loadTasks("reset")} disabled={isLoading || isMutating} className="gap-1.5 bg-white/80">
+            <Button variant="outline" size="sm" onClick={() => { void loadMetadata(); void loadTasks("reset"); }} disabled={isLoading || isMutating} className="gap-1.5 bg-white/80">
               <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
               刷新
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void handleClearList()} disabled={isMutating || activeFilter === "running" || tasks.length === 0} className="gap-1.5 border-red-100 bg-white/80 text-red-600 hover:bg-red-50">
+            <Button variant="outline" size="sm" onClick={() => void handleClearList()} disabled={isMutating || activeFilter === "running" || visibleTasks.length === 0} className="gap-1.5 border-red-100 bg-white/80 text-red-600 hover:bg-red-50">
               <Trash2 className="h-3.5 w-3.5" />
               清空列表
             </Button>
           </div>
         </div>
       </section>
+
+      <DistributionInsights
+        publications={publications}
+        accounts={accounts}
+        tasks={visibleTasks}
+        isLoading={isMetaLoading}
+      />
 
       <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
         {summaryCards.map((card) => {
@@ -379,19 +412,19 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
             </TabsList>
           </Tabs>
 
-          {isLoading && tasks.length === 0 ? (
+          {isLoading && visibleTasks.length === 0 ? (
             <div className="flex items-center justify-center py-16 text-[13px] text-design-neutral">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载任务...
             </div>
-          ) : tasks.length === 0 ? (
+          ) : visibleTasks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-design-border bg-design-background px-4 py-16 text-center text-[13px] text-design-neutral">
               <Layers className="mx-auto mb-2 h-9 w-9 text-design-neutral" />
-              当前筛选下暂无任务
+              当前筛选下暂无最近 7 天任务
             </div>
           ) : (
             <div className="space-y-3">
-              {tasks.map((task) => (
+              {visibleTasks.map((task) => (
                 <TaskCard
                   key={task.id}
                   task={task}

@@ -7,7 +7,12 @@ import type { ArticlePublication } from "@/react-app/types/publications";
 import { ArticlePublicationStatus } from "./ArticlePublicationStatus";
 import { PlatformBadge } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
-import { PUBLISHABLE_PLATFORMS, isPublishablePlatform } from "@/shared/platform-settings";
+import { PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
+import {
+  buildArticlePlatformCounts,
+  filterArticlesByPlatforms,
+  isKnownPublishablePlatform,
+} from "@/react-app/utils/article-platform-filter";
 import {
   Calendar,
   CheckSquare,
@@ -66,10 +71,6 @@ function getRelativeTime(timestamp: number): string {
   return formatDateTime(timestamp);
 }
 
-function isKnownPlatform(platform: PlatformType): platform is Exclude<PlatformType, ""> {
-  return Boolean(platform) && isPublishablePlatform(platform);
-}
-
 function compareArticles(a: Article, b: Article, sortValue: SortValue): number {
   switch (sortValue) {
     case "createdAt:asc":
@@ -113,26 +114,8 @@ export function ArticleList({
     return map;
   }, [publicationHistory]);
 
-  const hasPublicationHistory = publicationHistory.length > 0;
-
   const platformOptions = useMemo(() => {
-    const counts = new Map<Exclude<PlatformType, "">, number>();
-    const seenArticleIdsByPlatform = new Map<Exclude<PlatformType, "">, Set<string>>();
-
-    if (publicationHistory.length > 0) {
-      publicationHistory.forEach((publication) => {
-        if (!isKnownPlatform(publication.platform)) return;
-        const seen = seenArticleIdsByPlatform.get(publication.platform) ?? new Set<string>();
-        seen.add(publication.articleId);
-        seenArticleIdsByPlatform.set(publication.platform, seen);
-      });
-      seenArticleIdsByPlatform.forEach((seen, platform) => counts.set(platform, seen.size));
-    } else {
-      articles.forEach((article) => {
-        if (!isKnownPlatform(article.platform)) return;
-        counts.set(article.platform, (counts.get(article.platform) ?? 0) + 1);
-      });
-    }
+    const counts = buildArticlePlatformCounts(articles, publicationHistory);
 
     return PUBLISHABLE_PLATFORMS
       .map((platform) => ({
@@ -143,22 +126,30 @@ export function ArticleList({
       .filter((item) => item.count > 0);
   }, [articles, publicationHistory]);
 
-  const filteredArticles = useMemo(() => {
-    const filtered = selectedPlatforms.size === 0
-      ? articles
-      : articles.filter((article) => {
-        if (!hasPublicationHistory) {
-          return isKnownPlatform(article.platform) && selectedPlatforms.has(article.platform);
-        }
+  const availablePlatformSet = useMemo(
+    () => new Set(platformOptions.map((item) => item.platform)),
+    [platformOptions],
+  );
 
-        const publications = publicationsByArticleId.get(article.id) ?? [];
-        return publications.some((publication) => (
-          isKnownPlatform(publication.platform) && selectedPlatforms.has(publication.platform)
-        ));
-      });
+  const effectiveSelectedPlatforms = useMemo(() => {
+    if (selectedPlatforms.size === 0 || platformOptions.length === 0) return selectedPlatforms;
+    const next = new Set<Exclude<PlatformType, "">>();
+    selectedPlatforms.forEach((platform) => {
+      if (availablePlatformSet.has(platform)) next.add(platform);
+    });
+    return next;
+  }, [availablePlatformSet, platformOptions.length, selectedPlatforms]);
+
+  const filteredArticles = useMemo(() => {
+    const filtered = filterArticlesByPlatforms(
+      articles,
+      publicationHistory,
+      effectiveSelectedPlatforms,
+      publicationsByArticleId,
+    );
 
     return [...filtered].sort((a, b) => compareArticles(a, b, sortValue));
-  }, [articles, hasPublicationHistory, publicationsByArticleId, selectedPlatforms, sortValue]);
+  }, [articles, effectiveSelectedPlatforms, publicationHistory, publicationsByArticleId, sortValue]);
 
   const visibleArticles = useMemo(
     () => filteredArticles.slice(0, visibleCount),
@@ -418,7 +409,7 @@ export function ArticleList({
                     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                       <div className="min-w-0 flex-1">
                         <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                          {isKnownPlatform(article.platform) && (
+                          {isKnownPublishablePlatform(article.platform) && (
                             <PlatformBadge platform={article.platform} size="xs" />
                           )}
                           <span className="text-[12px] text-design-neutral">更新于 {getRelativeTime(article.updatedAt)}</span>

@@ -11,6 +11,7 @@ export const BACKUP_SCOPE_DEFINITIONS = [
     description: '文章正文、摘要标签与草稿/发布 Markdown 附件',
     dependsOn: [],
     recreatable: false,
+    backupSupported: true,
   },
   {
     key: 'accounts',
@@ -18,6 +19,7 @@ export const BACKUP_SCOPE_DEFINITIONS = [
     description: '各发布平台账号凭据（加密）与账号发布统计',
     dependsOn: [],
     recreatable: false,
+    backupSupported: true,
   },
   {
     key: 'publications',
@@ -25,20 +27,23 @@ export const BACKUP_SCOPE_DEFINITIONS = [
     description: '文章在各平台的发布状态与外链记录（依赖文章与账号）',
     dependsOn: ['articles', 'accounts'],
     recreatable: false,
+    backupSupported: true,
   },
   {
     key: 'ai_and_settings',
     label: 'AI 与系统设置',
-    description: 'AI 服务商配置、模型路由、提示词模板及发布/站点设置',
+    description: 'AI 服务商配置、模型路由及发布/站点设置',
     dependsOn: [],
     recreatable: false,
+    backupSupported: true,
   },
   {
     key: 'task_logs',
     label: '发布任务与步骤日志',
-    description: '历史发布任务及每步执行诊断日志（体积较大，可按需排除）',
+    description: '最近 7 天本地任务与步骤日志（系统自动清理，不纳入云端备份）',
     dependsOn: [],
     recreatable: false,
+    backupSupported: false,
   },
   {
     key: 'caches',
@@ -46,6 +51,7 @@ export const BACKUP_SCOPE_DEFINITIONS = [
     description: '发布外链巡检状态与掘金热榜等可重建缓存',
     dependsOn: [],
     recreatable: true,
+    backupSupported: true,
   },
 ];
 
@@ -54,7 +60,7 @@ export const DEFAULT_BACKUP_SCOPES = {
   accounts: true,
   publications: true,
   ai_and_settings: true,
-  task_logs: true,
+  task_logs: false,
   caches: true,
 };
 
@@ -73,7 +79,7 @@ export function normalizeScopes(input) {
     accounts: typeof source.accounts === 'boolean' ? source.accounts : true,
     publications: typeof source.publications === 'boolean' ? source.publications : true,
     ai_and_settings: typeof source.ai_and_settings === 'boolean' ? source.ai_and_settings : true,
-    task_logs: typeof source.task_logs === 'boolean' ? source.task_logs : true,
+    task_logs: false,
     caches: typeof source.caches === 'boolean' ? source.caches : true,
   };
   if (!result.articles || !result.accounts) {
@@ -324,7 +330,7 @@ export function inspectDatabaseOverview(dbPath, { scopes: rawScopes, paused = fa
         details: [
           { label: 'AI 服务商', count: stats.aiProfiles.count, bytes: stats.aiProfiles.bytes },
           { label: '模型路由', count: stats.aiRoutes.count, bytes: stats.aiRoutes.bytes },
-          { label: '提示词与系统设置', count: stats.kvSettings.count, bytes: stats.kvSettings.bytes },
+          { label: '系统与发布设置', count: stats.kvSettings.count, bytes: stats.kvSettings.bytes },
         ],
       },
       task_logs: {
@@ -347,7 +353,7 @@ export function inspectDatabaseOverview(dbPath, { scopes: rawScopes, paused = fa
 
     const categories = BACKUP_SCOPE_DEFINITIONS.map((def) => ({
       ...def,
-      enabled: Boolean(scopes[def.key]),
+      enabled: def.backupSupported ? Boolean(scopes[def.key]) : false,
       ...categoryDetails[def.key],
     }));
 

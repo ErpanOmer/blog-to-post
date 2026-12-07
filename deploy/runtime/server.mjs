@@ -53,7 +53,37 @@ await migrate();
 const dbFiles = [...globSync(path.join(dataDir, 'd1/**/*.sqlite').replaceAll('\\', '/'))]
   .filter(file => path.basename(file) !== 'metadata.sqlite');
 if (dbFiles.length !== 1) throw new Error('Expected exactly one D1 database');
+function pruneExpiredPublishTasksOffline(file) {
+  const conn = new DatabaseSync(file);
+  try {
+    conn.exec('PRAGMA busy_timeout = 10000;');
+    const hasTasks = conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'publish_tasks'").get();
+    const hasSteps = conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'publish_task_steps'").get();
+    if (!hasTasks || !hasSteps) return;
+    const taskCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    conn.exec('BEGIN IMMEDIATE');
+    try {
+      conn.prepare("DELETE FROM publish_task_steps WHERE taskId IN (SELECT id FROM publish_tasks WHERE createdAt < ? AND status != 'processing')").run(taskCutoff);
+      conn.prepare("DELETE FROM publish_tasks WHERE createdAt < ? AND status != 'processing'").run(taskCutoff);
+      conn.prepare("DELETE FROM publish_task_steps WHERE createdAt < ? AND taskId NOT IN (SELECT id FROM publish_tasks WHERE status = 'processing')").run(taskCutoff);
+      conn.prepare("DELETE FROM publish_task_steps WHERE taskId NOT IN (SELECT id FROM publish_tasks)").run();
+      conn.exec('COMMIT');
+    } catch (error) {
+      conn.exec('ROLLBACK');
+      throw error;
+    }
+    conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+  } finally {
+    conn.close();
+  }
+}
+
 const dbPath = dbFiles[0];
+try {
+  pruneExpiredPublishTasksOffline(dbPath);
+} catch (error) {
+  console.error('Startup publish task retention cleanup skipped:', error?.message || error);
+}
 let mf;
 let db;
 let worker;

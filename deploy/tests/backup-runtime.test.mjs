@@ -91,7 +91,7 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
   }
   assert.match(output, /Blog-to-Post ready/);
   const article = await request('/api/articles', 'POST', { title: '备份测试', content: '原始正文' });
-  await request('/api/ai/prompts/title', 'PUT', { template: '迁移前提示词' });
+  await request('/api/settings/platform-publish/zhihu', 'PUT', { footerSlot: '迁移前页脚' });
   cloudDelayMs = 80;
   await request('/api/backup/configure', 'POST', {
     accountId: 'a'.repeat(32), databaseId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', token: 'test-token',
@@ -112,14 +112,18 @@ test('configured backup migrates legacy stores, synchronizes changes and restore
 
   const initial = await waitFor(status => status.lastSuccess && !status.running && !status.pending, 'initial cloud backup');
   assert.match(initial.lastFingerprint ?? '', /^[a-f0-9]{64}$/);
-  assert.equal((await request('/api/ai/prompts')).find(item => item.key === 'title').template, '迁移前提示词');
+  assert.equal((await request('/api/settings/platform-publish')).zhihu.footerSlot, '迁移前页脚');
   const initialVersion = (await request('/api/backup/versions'))[0];
   assert.equal(initialVersion.kind, 'daily');
   assert.equal(initialVersion.summary?.counts?.articles, 1);
+  assert.equal(initialVersion.scopes?.task_logs, false);
+  assert.equal(initialVersion.summary?.counts?.publishTasks, 0);
 
   const overview = await request('/api/backup/overview');
   assert.equal(overview.highlights.articlesTotal, 1);
   assert.equal(overview.categories.length, 6);
+  assert.equal(overview.categories.find((c) => c.key === 'task_logs')?.backupSupported, false);
+  assert.equal(overview.categories.find((c) => c.key === 'task_logs')?.enabled, false);
 
   // Read-only queries (which mutate Miniflare's _cf_METADATA) must NOT trigger another backup loop.
   for (let i = 0; i < 3; i++) {
@@ -313,7 +317,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   // 1. Server A (ENCRYPTION_KEY = aa..aa): create data + encrypted AI provider and back up to cloud.
   const serverA = await launchServer({ cwd: fixtureA, port: 18478, dataDir: path.join(fixtureA, 'data-a'), encryptionKey: 'aa'.repeat(32) });
   const createdArticle = await serverA.request('/api/articles', 'POST', { title: '异机一键恢复测试', content: '来自旧服务器的数据' });
-  await serverA.request('/api/ai/prompts/title', 'PUT', { template: '旧服务器提示词' });
+  await serverA.request('/api/settings/platform-publish/zhihu', 'PUT', { footerSlot: '旧服务器页脚' });
   const createdProvider = await serverA.request('/api/ai/providers', 'POST', {
     name: 'TestProvider',
     protocol: 'openai-compatible',
@@ -360,7 +364,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
 
   // Verify restored articles, prompts, and REAL Worker-side AES-GCM decryption of Server A's encrypted API key!
   assert.equal((await serverB.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
-  assert.equal((await serverB.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
+  assert.equal((await serverB.request('/api/settings/platform-publish')).zhihu.footerSlot, '旧服务器页脚');
   const modelsResult = await serverB.request(`/api/ai/providers/${createdProvider.id}/models`);
   assert.equal(modelsResult.models.includes('gpt-test'), true);
   assert.equal(capturedAuthHeaders.at(-1), 'Bearer sk-old-server-secret-key');
@@ -383,7 +387,7 @@ test('one-click web bootstrap restore recovers articles, prompts, and encrypted 
   await stopChild(serverB.child);
   const serverB2 = await launchServer({ cwd: fixtureB, port: 18479, dataDir: dataB, encryptionKey: 'bb'.repeat(32) });
   assert.equal((await serverB2.request(`/api/articles/${createdArticle.id}`)).content, '来自旧服务器的数据');
-  assert.equal((await serverB2.request('/api/ai/prompts')).find(item => item.key === 'title').template, '旧服务器提示词');
+  assert.equal((await serverB2.request('/api/settings/platform-publish')).zhihu.footerSlot, '旧服务器页脚');
   capturedAuthHeaders.length = 0;
   const modelsAfterRestart = await serverB2.request(`/api/ai/providers/${createdProvider.id}/models`);
   assert.equal(modelsAfterRestart.models.includes('gpt-test'), true);

@@ -13,6 +13,9 @@ import type {
 } from "@/worker/types/publications";
 import type { PlatformType } from "@/worker/types";
 
+export const PUBLISH_TASK_RETENTION_DAYS = 7;
+export const PUBLISH_TASK_RETENTION_MS = PUBLISH_TASK_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
 let publishIdColumnEnsured = false;
 
 async function ensureArticlePublicationsPublishIdColumn(db: D1Database): Promise<void> {
@@ -336,7 +339,7 @@ export async function getPublishTaskByIdempotencyKey(
 
 export async function listPublishTasks(
   db: D1Database,
-  filters?: { status?: PublishTaskStatus; limit?: number; offset?: number }
+  filters?: { status?: PublishTaskStatus; limit?: number; offset?: number; minCreatedAt?: number }
 ): Promise<PublishTask[]> {
   let query = "SELECT * FROM publish_tasks WHERE 1=1";
   const params: unknown[] = [];
@@ -344,6 +347,10 @@ export async function listPublishTasks(
   if (filters?.status) {
     query += " AND status = ?";
     params.push(filters.status);
+  }
+  if (typeof filters?.minCreatedAt === "number") {
+    query += " AND (createdAt >= ? OR status = 'processing')";
+    params.push(filters.minCreatedAt);
   }
 
   query += " ORDER BY createdAt DESC";
@@ -466,10 +473,20 @@ export async function clearPublishTasks(
 
 export async function deletePublishTasksOlderThan(db: D1Database, cutoff: number): Promise<number> {
   await db
-    .prepare("DELETE FROM publish_task_steps WHERE taskId IN (SELECT id FROM publish_tasks WHERE createdAt < ?)")
+    .prepare("DELETE FROM publish_task_steps WHERE taskId IN (SELECT id FROM publish_tasks WHERE createdAt < ? AND status != 'processing')")
     .bind(cutoff)
     .run();
-  const result = await db.prepare("DELETE FROM publish_tasks WHERE createdAt < ?").bind(cutoff).run();
+  const result = await db
+    .prepare("DELETE FROM publish_tasks WHERE createdAt < ? AND status != 'processing'")
+    .bind(cutoff)
+    .run();
+  await db
+    .prepare("DELETE FROM publish_task_steps WHERE createdAt < ? AND taskId NOT IN (SELECT id FROM publish_tasks WHERE status = 'processing')")
+    .bind(cutoff)
+    .run();
+  await db
+    .prepare("DELETE FROM publish_task_steps WHERE taskId NOT IN (SELECT id FROM publish_tasks)")
+    .run();
   return readChangedRows(result);
 }
 

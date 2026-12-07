@@ -67,7 +67,7 @@ const DEFAULT_SCOPES: BackupScopes = {
 	accounts: true,
 	publications: true,
 	ai_and_settings: true,
-	task_logs: true,
+	task_logs: false,
 	caches: true,
 };
 
@@ -102,10 +102,11 @@ const stageLabels: Record<string, string> = {
 };
 
 function normalizeDraftScopes(next: BackupScopes): BackupScopes {
-	if (!next.articles || !next.accounts) {
-		return { ...next, publications: false };
+	const normalized: BackupScopes = { ...next, task_logs: false };
+	if (!normalized.articles || !normalized.accounts) {
+		return { ...normalized, publications: false };
 	}
-	return next;
+	return normalized;
 }
 
 function scopesEqual(a: BackupScopes, b: BackupScopes): boolean {
@@ -122,7 +123,7 @@ function scopesEqual(a: BackupScopes, b: BackupScopes): boolean {
 function excludedScopeLabels(scopes?: BackupScopes | null): string[] {
 	if (!scopes) return [];
 	return (Object.keys(SCOPE_LABELS) as BackupScopeKey[])
-		.filter((key) => scopes[key] === false)
+		.filter((key) => key !== "task_logs" && scopes[key] === false)
 		.map((key) => SCOPE_LABELS[key]);
 }
 
@@ -252,8 +253,13 @@ export function BackupSettingsPanel() {
 		[status?.scopes, overview?.scopes],
 	);
 
+	const backupableCategoryCount = useMemo(
+		() => overview?.categories.filter((cat) => cat.backupSupported !== false).length ?? 5,
+		[overview],
+	);
+
 	const enabledScopeCount = useMemo(
-		() => (Object.keys(SCOPE_LABELS) as BackupScopeKey[]).filter((key) => draftScopes[key]).length,
+		() => (Object.keys(SCOPE_LABELS) as BackupScopeKey[]).filter((key) => key !== "task_logs" && draftScopes[key]).length,
 		[draftScopes],
 	);
 
@@ -687,7 +693,7 @@ export function BackupSettingsPanel() {
 								{formatBytes(liveSelectedBytes)}
 							</p>
 							<p className="mt-1 truncate text-xs text-design-textSecondary">
-								已选 {enabledScopeCount}/6 类{liveExcludedBytes > 0 ? ` · 排除节省 ${formatBytes(liveExcludedBytes)}` : " · 全量覆盖"}
+								已选 {enabledScopeCount}/{backupableCategoryCount} 类可备份数据{liveExcludedBytes > 0 ? ` · 排除节省 ${formatBytes(liveExcludedBytes)}` : " · 全量覆盖"}
 							</p>
 						</CardContent>
 					</Card>
@@ -732,7 +738,7 @@ export function BackupSettingsPanel() {
 								同步状态与控制
 							</CardTitle>
 							<CardDescription className="mt-1">
-								所选数据变更后自动同步到 Cloudflare D1，每天北京时间 00:00 保留一个每日版本。
+								所选数据变更后自动同步到 Cloudflare D1，每天北京时间 00:00 保留一个每日版本，自动保留最近 7 天。
 							</CardDescription>
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
@@ -832,7 +838,7 @@ export function BackupSettingsPanel() {
 								disabled={busy || status?.running}
 								onClick={() => applyPreset(DEFAULT_SCOPES)}
 							>
-								全选全部
+								全选可备份项
 							</Button>
 							<Button
 								variant="outline"
@@ -849,8 +855,9 @@ export function BackupSettingsPanel() {
 					{overview ? (
 						<div className="divide-y divide-design-border rounded-lg border border-design-border">
 							{overview.categories.map((cat) => {
-								const checked = Boolean(draftScopes[cat.key]);
-								const dependencyBlocked = cat.dependsOn.some((dep) => !draftScopes[dep]);
+								const supported = cat.backupSupported !== false && cat.key !== "task_logs";
+								const checked = supported && Boolean(draftScopes[cat.key]);
+								const dependencyBlocked = supported && cat.dependsOn.some((dep) => !draftScopes[dep]);
 								return (
 									<div
 										key={cat.key}
@@ -867,8 +874,11 @@ export function BackupSettingsPanel() {
 															: "border-design-border bg-design-background text-design-neutral"
 													}
 												>
-													{checked ? "纳入备份" : "已排除"}
+													{!supported ? "不纳入备份" : checked ? "纳入备份" : "已排除"}
 												</Badge>
+												{!supported ? (
+													<Badge variant="secondary">仅本地保留 7 天</Badge>
+												) : null}
 												{cat.recreatable ? (
 													<Badge variant="secondary">可自动重建</Badge>
 												) : null}
@@ -896,12 +906,18 @@ export function BackupSettingsPanel() {
 													共 {cat.records} 条
 												</p>
 											</div>
-											<Switch
-												aria-label={`切换${cat.label}备份`}
-												checked={checked}
-												disabled={busy || status?.running || dependencyBlocked}
-												onCheckedChange={(val) => toggleScope(cat.key, val)}
-											/>
+											{supported ? (
+												<Switch
+													aria-label={`切换${cat.label}备份`}
+													checked={checked}
+													disabled={busy || status?.running || dependencyBlocked}
+													onCheckedChange={(val) => toggleScope(cat.key, val)}
+												/>
+											) : (
+												<span className="rounded-md border border-design-border bg-design-background px-2 py-1 text-[11px] text-design-neutral">
+													仅本地保留
+												</span>
+											)}
 										</div>
 									</div>
 								);
@@ -967,7 +983,7 @@ export function BackupSettingsPanel() {
 						云端可恢复版本
 					</CardTitle>
 					<CardDescription>
-						每日版本保留 30 天。恢复前会校验数据完整性并自动保留服务器本地回滚副本。
+						每日版本保留 7 天，超期旧备份与未引用分片将自动删除以节省 D1 空间。恢复前会校验数据完整性并自动保留服务器本地回滚副本。
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-3">
@@ -1006,7 +1022,7 @@ export function BackupSettingsPanel() {
 													<span>文章 {counts.articles} 篇</span>
 													<span>账号 {counts.accounts} 个</span>
 													<span>发布记录 {counts.publications} 条</span>
-													<span>任务日志 {counts.publishTaskSteps} 步</span>
+													{counts.publishTaskSteps > 0 ? <span>任务日志 {counts.publishTaskSteps} 步</span> : null}
 													<span>缓存 {counts.cacheEntries} 条</span>
 												</div>
 											) : (

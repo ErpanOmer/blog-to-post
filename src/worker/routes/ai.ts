@@ -3,11 +3,9 @@ import type {
 	AIModelRouteInput,
 	AIModelSettings,
 	CreateAIProviderProfileInput,
-	PromptKey,
 	UpdateAIProviderProfileInput,
 } from "@/shared/types";
 import type { Env } from "@/worker/types";
-import { listPromptTemplates, setPromptTemplate } from "@/worker/services/prompts";
 import {
 	createProviderProfile,
 	getProviderProfileWithSecret,
@@ -180,15 +178,6 @@ app.get("/models", async (c) => {
 	const result = await listModelsForProvider(profile);
 	const models = [...new Set([config.defaultRoute.model, ...result.models])];
 	return c.json({ defaultModel: config.defaultRoute.model, cloudModels: models, localModels: [], models });
-});
-
-app.get("/prompts", async (c) => c.json(await listPromptTemplates(c.env)));
-
-app.put("/prompts/:key", async (c) => {
-	const key = c.req.param("key") as PromptKey;
-	const { template } = await c.req.json() as { template: string };
-	if (!template) return c.json({ message: "template required" }, 400);
-	return c.json(await setPromptTemplate(c.env, key, template));
 });
 
 export default app;
