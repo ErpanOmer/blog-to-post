@@ -6,8 +6,10 @@ import {
 	buildAccountAnalytics,
 	buildAccountHealthBreakdown,
 	buildPlatformAnalytics,
+	displayWidth,
 	formatDurationCompact,
 	getPublicationDurationMs,
+	truncateByDisplayWidth,
 } from "./publish-analytics";
 
 function makeAccount(overrides: Partial<PlatformAccount> & Pick<PlatformAccount, "id" | "platform">): PlatformAccount {
@@ -121,5 +123,21 @@ describe("publish-analytics", () => {
 			["unverified", 1],
 			["inactive", 1],
 		]);
+	});
+
+	it("keeps account shortLabels within display width budget to prevent chart YAxis clipping", () => {
+		const accounts = [
+			makeAccount({ id: "w1", platform: "wechat_v2", userName: "微信公众号(wx17a5eee31cf8394c)" }),
+			makeAccount({ id: "web1", platform: "website", userName: "ErpanOmer @ https://erpanomer.nurverse.com" }),
+			makeAccount({ id: "sf1", platform: "segmentfault", userName: "erpanomer" }),
+			makeAccount({ id: "c1", platform: "csdn", userName: "前端技术官超级无敌长名称" }),
+		];
+		const rows = buildAccountAnalytics(accounts, []);
+		for (const row of rows) {
+			expect(displayWidth(row.shortLabel)).toBeLessThanOrEqual(20);
+		}
+		expect(rows.find((r) => r.accountId === "w1")?.shortLabel).toBe("公众号V2");
+		expect(rows.find((r) => r.accountId === "sf1")?.shortLabel).toBe("SegmentFault");
+		expect(truncateByDisplayWidth("中文测试超长标题", 10)).toBe("中文测试…");
 	});
 });

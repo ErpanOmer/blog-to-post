@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  CircleDotDashed,
   Clock,
   FileText,
   Layers,
   Loader2,
-  PlayCircle,
   RefreshCw,
   SkipForward,
   Timer,
@@ -323,45 +320,13 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
   const summary = useMemo(() => ({
     total: visibleTasks.length,
     running: visibleTasks.filter((task) => task.status === "processing").length,
+    scheduled: visibleTasks.filter((task) => task.status === "pending").length,
     completed: visibleTasks.filter((task) => task.status === "completed").length,
     failed: visibleTasks.filter((task) => task.status === "failed" || task.status === "cancelled").length,
   }), [visibleTasks]);
 
-  const summaryCards = [
-    { label: "当前加载", value: summary.total, icon: Layers, color: "text-design-textSecondary" },
-    { label: "运行中", value: summary.running, icon: PlayCircle, color: "text-blue-600" },
-    { label: "已完成", value: summary.completed, icon: CheckCircle2, color: "text-emerald-600" },
-    { label: "需处理", value: summary.failed, icon: AlertTriangle, color: "text-red-600" },
-  ];
-
   return (
-    <div className="space-y-5 page-enter">
-      <section className="rounded-xl border border-design-border bg-white p-5">
-        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[11px] font-medium text-brand-700">
-              <CircleDotDashed className="h-3.5 w-3.5" />
-              系统仅保留最近 7 天发布任务与步骤日志，超期记录后台自动删除（不纳入云端备份）
-            </div>
-            <h1 className="font-display text-2xl font-semibold tracking-normal text-design-text">分发任务中心</h1>
-            <p className="mt-1.5 max-w-2xl text-[13px] leading-6 text-design-textSecondary">
-              快速确认每一次文章分发投递到哪些平台、用了哪些账号，以及当前执行到哪一步。
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => { void loadMetadata(); void loadTasks("reset"); }} disabled={isLoading || isMutating} className="gap-1.5 bg-white/80">
-              <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
-              刷新
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void handleClearList()} disabled={isMutating || activeFilter === "running" || visibleTasks.length === 0} className="gap-1.5 border-red-100 bg-white/80 text-red-600 hover:bg-red-50">
-              <Trash2 className="h-3.5 w-3.5" />
-              清空列表
-            </Button>
-          </div>
-        </div>
-      </section>
-
+    <div className="space-y-4 page-enter">
       <DistributionInsights
         publications={publications}
         accounts={accounts}
@@ -369,46 +334,42 @@ export function DistributionStatus({ initialTaskId, onDeepLinkHandled }: Distrib
         isLoading={isMetaLoading}
       />
 
-      <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
-        {summaryCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <Card key={card.label} className="overflow-hidden border-design-border bg-white">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-design-neutral">{card.label}</p>
-                    <p className="mt-1 text-2xl font-semibold tabular-nums text-design-text">{card.value}</p>
-                  </div>
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-design-border bg-white">
-                    <Icon className={cn("h-5 w-5", card.color)} />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
-
       <Card className="border-design-border bg-white">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Layers className="h-4 w-4 text-blue-600" />
-            任务列表
-          </CardTitle>
-          <CardDescription>
-            展示平台、账号、进度与耗时；运行中任务会每秒刷新耗时，每 5 秒同步状态。
-          </CardDescription>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Layers className="h-4 w-4 text-brand-500" />
+                任务列表
+                <Badge variant="outline" className="text-[11px] font-normal text-design-textSecondary">
+                  近 7 天自动清理
+                </Badge>
+              </CardTitle>
+              <CardDescription className="mt-1">
+                展示平台、账号、进度与耗时；运行中任务每秒刷新耗时、每 5 秒同步状态。
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => { void loadMetadata(); void loadTasks("reset"); }} disabled={isLoading || isMutating} className="gap-1.5 bg-white">
+                <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+                刷新
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void handleClearList()} disabled={isMutating || activeFilter === "running" || visibleTasks.length === 0} className="gap-1.5 border-red-200 bg-white text-red-600 hover:bg-red-50">
+                <Trash2 className="h-3.5 w-3.5" />
+                清空列表
+              </Button>
+            </div>
+          </div>
         </CardHeader>
 
         <CardContent>
           <Tabs value={activeFilter} onValueChange={setActiveFilter} className="mb-4">
             <TabsList className="grid w-full grid-cols-5 lg:w-auto">
-              <TabsTrigger value="all">全部</TabsTrigger>
-              <TabsTrigger value="running">执行中</TabsTrigger>
-              <TabsTrigger value="scheduled">待执行</TabsTrigger>
-              <TabsTrigger value="completed">已完成</TabsTrigger>
-              <TabsTrigger value="failed">失败</TabsTrigger>
+              <TabsTrigger value="all">全部 ({summary.total})</TabsTrigger>
+              <TabsTrigger value="running">执行中 ({summary.running})</TabsTrigger>
+              <TabsTrigger value="scheduled">待执行 ({summary.scheduled})</TabsTrigger>
+              <TabsTrigger value="completed">已完成 ({summary.completed})</TabsTrigger>
+              <TabsTrigger value="failed">失败 ({summary.failed})</TabsTrigger>
             </TabsList>
           </Tabs>
 

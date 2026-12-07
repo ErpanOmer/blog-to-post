@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SectionCard } from "@/react-app/components/SectionCard";
 import { ArticleList } from "@/react-app/components/ArticleList";
+import { ArticlesInsightsCharts } from "@/react-app/components/ArticlesInsightsCharts";
 import { getPlatformAccounts, getPublications, validateAllArticlePublicationLinks } from "@/react-app/api";
 import type { Article } from "@/react-app/types";
 import type { ArticlePublication } from "@/react-app/types/publications";
@@ -105,35 +106,43 @@ export function ArticlesView({ articles, onViewDetail, onEdit, onDelete, onDelet
   };
 
   return (
-    <SectionCard
-      title="文章列表"
-      description="在这里管理你的文章，支持批量选择、查看详情、编辑和分发。"
-      icon={<FileText className="h-5 w-5" />}
-      action={
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleCleanPublicationLinks}
-          disabled={isCleaningLinks}
-          className="gap-1.5"
-        >
-          {isCleaningLinks ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          链接清理
-        </Button>
-      }
-    >
-      <ArticleList
+    <div className="space-y-4 page-enter">
+      <ArticlesInsightsCharts
         articles={articles}
-        onViewDetail={onViewDetail}
-        onEdit={onEdit}
-        onDelete={onDelete}
-        onDeleteMany={onDeleteMany}
-        onPublish={onPublish}
-        publicationHistory={publications}
-        publicationAccountNames={publicationAccountNames}
-        publicationDataLoading={isPublicationDataLoading}
+        publications={publications}
+        isLoading={isPublicationDataLoading}
       />
-    </SectionCard>
+
+      <SectionCard
+        title="文章列表"
+        description="在这里管理你的文章，支持批量选择、查看详情、编辑和分发。"
+        icon={<FileText className="h-5 w-5" />}
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleCleanPublicationLinks}
+            disabled={isCleaningLinks}
+            className="gap-1.5"
+          >
+            {isCleaningLinks ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            链接清理
+          </Button>
+        }
+      >
+        <ArticleList
+          articles={articles}
+          onViewDetail={onViewDetail}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onDeleteMany={onDeleteMany}
+          onPublish={onPublish}
+          publicationHistory={publications}
+          publicationAccountNames={publicationAccountNames}
+          publicationDataLoading={isPublicationDataLoading}
+        />
+      </SectionCard>
+    </div>
   );
 }

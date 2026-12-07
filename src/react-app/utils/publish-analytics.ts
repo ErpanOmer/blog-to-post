@@ -98,10 +98,61 @@ function getPublicationTimestamp(publication: ArticlePublication): number {
 	return publication.completedAt || publication.updatedAt || publication.createdAt || publication.startedAt || 0;
 }
 
-function truncateLabel(value: string, max = 14): string {
-	const trimmed = value.trim();
-	if (trimmed.length <= max) return trimmed;
-	return `${trimmed.slice(0, max - 1)}…`;
+export function displayWidth(text: string): number {
+	let units = 0;
+	for (const ch of text) {
+		const code = ch.codePointAt(0) ?? 0;
+		units += code > 0x7f ? 2 : 1;
+	}
+	return units;
+}
+
+export function truncateByDisplayWidth(text: string, maxUnits: number): string {
+	const trimmed = text.trim();
+	if (displayWidth(trimmed) <= maxUnits) return trimmed;
+	let units = 0;
+	let out = "";
+	for (const ch of trimmed) {
+		const w = (ch.codePointAt(0) ?? 0) > 0x7f ? 2 : 1;
+		if (units + w > Math.max(2, maxUnits - 1)) break;
+		out += ch;
+		units += w;
+	}
+	return `${out}…`;
+}
+
+function buildAccountShortLabel(
+	platformLabel: string,
+	accountName: string,
+	platformAccountCount: number,
+): string {
+	const cleaned = accountName
+		.replace(/\s*@\s*https?:\/\/\S+/gi, "")
+		.trim();
+
+	if (!cleaned || cleaned === platformLabel) {
+		return truncateByDisplayWidth(platformLabel, 19);
+	}
+
+	const startsWithPlatform = cleaned.startsWith(platformLabel) || cleaned.startsWith("微信");
+	if (startsWithPlatform) {
+		if (platformAccountCount <= 1) {
+			return truncateByDisplayWidth(platformLabel, 19);
+		}
+		const suffix = cleaned.replace(/^微信公众号/, "").trim();
+		return truncateByDisplayWidth(suffix ? `${platformLabel}${suffix}` : platformLabel, 19);
+	}
+
+	const platformUnits = displayWidth(platformLabel);
+	if (platformAccountCount <= 1 && platformUnits >= 12) {
+		return truncateByDisplayWidth(platformLabel, 19);
+	}
+
+	const remaining = 19 - platformUnits - 1;
+	if (remaining < 4) {
+		return truncateByDisplayWidth(platformLabel, 19);
+	}
+	return truncateByDisplayWidth(`${platformLabel}·${truncateByDisplayWidth(cleaned, remaining)}`, 19);
 }
 
 export function buildPlatformAnalytics(
@@ -188,6 +239,12 @@ export function buildAccountAnalytics(
 		pubsByAccountId.set(pub.accountId, list);
 	}
 
+	const platformAccountCounts = new Map<PublishablePlatformType, number>();
+	for (const account of accounts) {
+		if (!isPublishablePlatform(account.platform)) continue;
+		platformAccountCounts.set(account.platform, (platformAccountCounts.get(account.platform) ?? 0) + 1);
+	}
+
 	const rows: AccountAnalyticsRow[] = [];
 	for (const account of accounts) {
 		if (!isPublishablePlatform(account.platform)) continue;
@@ -238,9 +295,11 @@ export function buildAccountAnalytics(
 		const totalDurationSec = Math.round(totalDurationMs / 1000);
 		const avgDurationSec = timedRuns > 0 ? Math.round((totalDurationMs / timedRuns / 1000) * 10) / 10 : 0;
 
-		const shortLabel = accountName.startsWith(platformLabel)
-			? truncateLabel(accountName, 14)
-			: `${platformLabel}·${truncateLabel(accountName, 10)}`;
+		const shortLabel = buildAccountShortLabel(
+			platformLabel,
+			accountName,
+			platformAccountCounts.get(platform) ?? 1,
+		);
 
 		rows.push({
 			accountId: account.id,

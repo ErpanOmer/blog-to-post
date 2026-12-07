@@ -151,163 +151,169 @@ export function BackupInsightsCharts({
 				: "bg-emerald-500";
 
 	return (
-		<div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.1fr)]">
-			<Card className="border-design-border bg-white">
-				<CardHeader className="space-y-1 pb-2">
-					<CardTitle className="text-base">备份数据体积占比</CardTitle>
-					<CardDescription>灰色区域表示当前已取消勾选、不上传到云端的数据。</CardDescription>
-				</CardHeader>
-				<CardContent>
-					{pieData.length === 0 ? (
-						<EmptyHint text="暂无本地数据统计" />
-					) : (
-						<div className="relative h-64">
+		<div className="space-y-4">
+			<div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
+				<Card className="border-design-border bg-white">
+					<CardHeader className="space-y-1 pb-2">
+						<CardTitle className="text-base">备份数据体积占比</CardTitle>
+						<CardDescription>灰色区域表示未纳入或已排除、不上传云端的数据。</CardDescription>
+					</CardHeader>
+					<CardContent>
+						{pieData.length === 0 ? (
+							<EmptyHint text="暂无本地数据统计" />
+						) : (
+							<div className="relative h-[270px]">
+								<ResponsiveContainer width="100%" height="100%">
+									<PieChart>
+										<Pie
+											data={pieData}
+											dataKey="bytes"
+											nameKey="name"
+											cx="50%"
+											cy="44%"
+											innerRadius={58}
+											outerRadius={86}
+											paddingAngle={2}
+											stroke="none"
+											isAnimationActive={false}
+										>
+											{pieData.map((entry) => (
+												<Cell key={entry.key} fill={entry.color} />
+											))}
+										</Pie>
+										<Tooltip
+											contentStyle={tooltipStyle}
+											formatter={(value, _name, item) => {
+												const payload = item?.payload as { records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
+												const statusText = payload?.backupSupported === false
+													? "不纳入备份"
+													: payload?.enabled
+														? "纳入备份"
+														: "已排除";
+												return [
+													`${formatBytes(Number(value ?? 0))}（${payload?.records ?? 0} 条 · ${statusText}）`,
+													String(item?.name ?? ""),
+												];
+											}}
+										/>
+										<Legend
+											verticalAlign="bottom"
+											iconType="circle"
+											iconSize={8}
+											formatter={(value: ReactNode) => (
+												<span style={{ color: "#6b6b6b", fontSize: 11 }}>{value}</span>
+											)}
+										/>
+									</PieChart>
+								</ResponsiveContainer>
+								<div className="pointer-events-none absolute inset-x-0 top-0 flex h-[206px] flex-col items-center justify-center">
+									<p className="text-lg font-semibold tabular-nums text-design-text">
+										{formatBytes(selectedBytes)}
+									</p>
+									<p className="text-[11px] text-design-neutral">
+										占本地 {selectedPercent}%
+									</p>
+								</div>
+							</div>
+						)}
+					</CardContent>
+				</Card>
+
+				<Card className="border-design-border bg-white">
+					<CardHeader className="pb-2">
+						<div className="flex flex-wrap items-start justify-between gap-2">
+							<div className="space-y-1">
+								<CardTitle className="text-base">各模块数据规模对比</CardTitle>
+								<CardDescription>直观查看哪些模块占用空间最多，方便按需裁剪。</CardDescription>
+							</div>
+							<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-xs">
+								<button
+									type="button"
+									onClick={() => setMetricMode("bytes")}
+									className={`rounded px-2.5 py-1 font-medium transition-colors ${
+										metricMode === "bytes"
+											? "bg-brand-500 text-white"
+											: "text-design-textSecondary hover:text-design-text"
+									}`}
+								>
+									按体积
+								</button>
+								<button
+									type="button"
+									onClick={() => setMetricMode("records")}
+									className={`rounded px-2.5 py-1 font-medium transition-colors ${
+										metricMode === "records"
+											? "bg-brand-500 text-white"
+											: "text-design-textSecondary hover:text-design-text"
+									}`}
+								>
+									按条数
+								</button>
+							</div>
+						</div>
+					</CardHeader>
+					<CardContent>
+						<div className="h-[270px]">
 							<ResponsiveContainer width="100%" height="100%">
-								<PieChart>
-									<Pie
-										data={pieData}
-										dataKey="bytes"
-										nameKey="name"
-										innerRadius="54%"
-										outerRadius="78%"
-										paddingAngle={2}
-										stroke="none"
-									>
-										{pieData.map((entry) => (
-											<Cell key={entry.key} fill={entry.color} />
-										))}
-									</Pie>
+								<BarChart
+									data={categoryChartData}
+									layout="vertical"
+									margin={{ top: 6, right: 20, bottom: 4, left: 8 }}
+								>
+									<CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f3" />
+									<XAxis
+										type="number"
+										tick={{ fontSize: 11, fill: "#9c9c9c" }}
+										tickLine={false}
+										axisLine={{ stroke: "#e8e8ec" }}
+										tickFormatter={(val) => (metricMode === "bytes" ? `${val} KB` : String(val))}
+									/>
+									<YAxis
+										type="category"
+										dataKey="name"
+										width={128}
+										tick={{ fontSize: 11, fill: "#52525b" }}
+										tickLine={false}
+										axisLine={false}
+									/>
 									<Tooltip
 										contentStyle={tooltipStyle}
-										formatter={(value, _name, item) => {
-											const payload = item?.payload as { records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
-											const statusText = payload?.backupSupported === false
+										formatter={(_value, _name, item) => {
+											const payload = item?.payload as { bytes?: number; records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
+											const tag = payload?.backupSupported === false
 												? "不纳入备份"
 												: payload?.enabled
 													? "纳入备份"
 													: "已排除";
 											return [
-												`${formatBytes(Number(value ?? 0))}（${payload?.records ?? 0} 条 · ${statusText}）`,
-												String(item?.name ?? ""),
+												metricMode === "bytes"
+													? `${formatBytes(payload?.bytes ?? 0)}（${payload?.records ?? 0} 条 · ${tag}）`
+													: `${payload?.records ?? 0} 条（${formatBytes(payload?.bytes ?? 0)} · ${tag}）`,
+												metricMode === "bytes" ? "数据体积" : "记录数",
 											];
 										}}
 									/>
-									<Legend
-										verticalAlign="bottom"
-										iconType="circle"
-										iconSize={8}
-										formatter={(value: ReactNode) => (
-											<span style={{ color: "#6b6b6b", fontSize: 11 }}>{value}</span>
-										)}
-									/>
-								</PieChart>
+									<Bar
+										dataKey={metricMode === "bytes" ? "kb" : "records"}
+										radius={[0, 4, 4, 0]}
+										barSize={18}
+										isAnimationActive={false}
+									>
+										{categoryChartData.map((entry) => (
+											<Cell key={entry.key} fill={entry.color} />
+										))}
+									</Bar>
+								</BarChart>
 							</ResponsiveContainer>
-							<div className="pointer-events-none absolute inset-x-0 top-0 flex h-[196px] flex-col items-center justify-center">
-								<p className="text-lg font-semibold tabular-nums text-design-text">
-									{formatBytes(selectedBytes)}
-								</p>
-								<p className="text-[11px] text-design-neutral">
-									占本地 {selectedPercent}%
-								</p>
-							</div>
 						</div>
-					)}
-				</CardContent>
-			</Card>
-
-			<Card className="border-design-border bg-white">
-				<CardHeader className="pb-2">
-					<div className="flex flex-wrap items-start justify-between gap-2">
-						<div className="space-y-1">
-							<CardTitle className="text-base">各模块数据规模对比</CardTitle>
-							<CardDescription>直观查看哪些模块占用空间最多，方便按需裁剪。</CardDescription>
-						</div>
-						<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-xs">
-							<button
-								type="button"
-								onClick={() => setMetricMode("bytes")}
-								className={`rounded px-2.5 py-1 font-medium transition-colors ${
-									metricMode === "bytes"
-										? "bg-brand-500 text-white"
-										: "text-design-textSecondary hover:text-design-text"
-								}`}
-							>
-								按体积
-							</button>
-							<button
-								type="button"
-								onClick={() => setMetricMode("records")}
-								className={`rounded px-2.5 py-1 font-medium transition-colors ${
-									metricMode === "records"
-										? "bg-brand-500 text-white"
-										: "text-design-textSecondary hover:text-design-text"
-								}`}
-							>
-								按条数
-							</button>
-						</div>
-					</div>
-				</CardHeader>
-				<CardContent>
-					<div className="h-64">
-						<ResponsiveContainer width="100%" height="100%">
-							<BarChart
-								data={categoryChartData}
-								layout="vertical"
-								margin={{ top: 4, right: 16, bottom: 4, left: 4 }}
-							>
-								<CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f3" />
-								<XAxis
-									type="number"
-									tick={{ fontSize: 10, fill: "#9c9c9c" }}
-									tickLine={false}
-									axisLine={{ stroke: "#e8e8ec" }}
-									tickFormatter={(val) => (metricMode === "bytes" ? `${val} KB` : String(val))}
-								/>
-								<YAxis
-									type="category"
-									dataKey="name"
-									width={106}
-									tick={{ fontSize: 11, fill: "#6b6b6b" }}
-									tickLine={false}
-									axisLine={false}
-								/>
-								<Tooltip
-									contentStyle={tooltipStyle}
-									formatter={(_value, _name, item) => {
-										const payload = item?.payload as { bytes?: number; records?: number; enabled?: boolean; backupSupported?: boolean } | undefined;
-										const tag = payload?.backupSupported === false
-											? "不纳入备份"
-											: payload?.enabled
-												? "纳入备份"
-												: "已排除";
-										return [
-											metricMode === "bytes"
-												? `${formatBytes(payload?.bytes ?? 0)}（${payload?.records ?? 0} 条 · ${tag}）`
-												: `${payload?.records ?? 0} 条（${formatBytes(payload?.bytes ?? 0)} · ${tag}）`,
-											metricMode === "bytes" ? "数据体积" : "记录数",
-										];
-									}}
-								/>
-								<Bar
-									dataKey={metricMode === "bytes" ? "kb" : "records"}
-									radius={[0, 4, 4, 0]}
-									barSize={18}
-								>
-									{categoryChartData.map((entry) => (
-										<Cell key={entry.key} fill={entry.color} />
-									))}
-								</Bar>
-							</BarChart>
-						</ResponsiveContainer>
-					</div>
-				</CardContent>
-			</Card>
+					</CardContent>
+				</Card>
+			</div>
 
 			<Card className="border-design-border bg-white">
 				<CardHeader className="space-y-1 pb-2">
 					<CardTitle className="text-base">云端配额与版本体积</CardTitle>
-					<CardDescription>Cloudflare D1 500 MB 免费额度与最近备份快照趋势。</CardDescription>
+					<CardDescription>Cloudflare D1 500 MB 免费额度与最近 7 天备份快照体积趋势。</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-3">
 					<div className="rounded-lg border border-design-border bg-design-background p-3">
@@ -325,11 +331,11 @@ export function BackupInsightsCharts({
 						</div>
 					</div>
 					{versionChartData.length === 0 ? (
-						<EmptyHint text="暂无云端备份版本记录" heightClass="h-44" />
+						<EmptyHint text="暂无云端备份版本记录" heightClass="h-48" />
 					) : (
-						<div className="h-44">
+						<div className="h-48">
 							<ResponsiveContainer width="100%" height="100%">
-								<BarChart data={versionChartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+								<BarChart data={versionChartData} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
 									<CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f3" />
 									<XAxis
 										dataKey="label"
@@ -341,7 +347,7 @@ export function BackupInsightsCharts({
 										tick={{ fontSize: 10, fill: "#9c9c9c" }}
 										tickLine={false}
 										axisLine={false}
-										width={42}
+										width={44}
 										tickFormatter={(val) => `${val}M`}
 									/>
 									<Tooltip
@@ -352,7 +358,7 @@ export function BackupInsightsCharts({
 											return [`${formatBytes(payload?.bytes ?? 0)}${extra}`, `${payload?.kind ?? ""}快照`];
 										}}
 									/>
-									<Bar dataKey="mb" radius={[4, 4, 0, 0]} maxBarSize={28}>
+									<Bar dataKey="mb" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={false}>
 										{versionChartData.map((entry) => (
 											<Cell key={entry.id} fill={entry.isDaily ? "#10b981" : "#6366f1"} />
 										))}

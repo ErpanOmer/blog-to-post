@@ -29,6 +29,9 @@ interface DistributionInsightsProps {
 	accounts: PlatformAccount[];
 	tasks: PublishTask[];
 	isLoading?: boolean;
+	showKpis?: boolean;
+	showHeaderBar?: boolean;
+	showTable?: boolean;
 }
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -46,6 +49,9 @@ export function DistributionInsights({
 	accounts,
 	tasks,
 	isLoading = false,
+	showKpis = true,
+	showHeaderBar = true,
+	showTable = true,
 }: DistributionInsightsProps) {
 	const [range, setRange] = useState<"all" | "7d">("all");
 	const [dimension, setDimension] = useState<"platform" | "account">("platform");
@@ -198,73 +204,79 @@ export function DistributionInsights({
 	}
 
 	const tableRows = dimension === "platform" ? platformRows : accountRows;
+	const durationChartHeight = Math.max(260, durationChartData.length * 32 + 44);
+	const outcomeChartHeight = Math.max(260, outcomeChartData.length * 32 + 52);
+	const yAxisWidth = dimension === "platform" ? 96 : 148;
 
 	return (
 		<div className="space-y-4">
-			<div className="flex flex-col gap-3 rounded-xl border border-design-border bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-				<div>
-					<h2 className="text-[14px] font-semibold text-design-text">分发效能总览</h2>
-					<p className="text-[12px] text-design-textSecondary">
-						按平台与账号统计平均耗时、总耗时、覆盖文章数及投递成功率。
-					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-[12px]">
-						<button
-							type="button"
-							onClick={() => setDimension("platform")}
-							className={`rounded px-2.5 py-1 font-medium transition-colors ${
-								dimension === "platform"
-									? "bg-brand-500 text-white"
-									: "text-design-textSecondary hover:text-design-text"
-							}`}
-						>
-							按平台
-						</button>
-						<button
-							type="button"
-							onClick={() => setDimension("account")}
-							className={`rounded px-2.5 py-1 font-medium transition-colors ${
-								dimension === "account"
-									? "bg-brand-500 text-white"
-									: "text-design-textSecondary hover:text-design-text"
-							}`}
-						>
-							按账号
-						</button>
+			{showHeaderBar ? (
+				<div className="flex flex-col gap-3 rounded-xl border border-design-border bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+					<div>
+						<h2 className="text-[14px] font-semibold text-design-text">分发效能总览</h2>
+						<p className="text-[12px] text-design-textSecondary">
+							按平台与账号统计平均耗时、总耗时、覆盖文章数及投递成功率。
+						</p>
 					</div>
+					<div className="flex flex-wrap items-center gap-2">
+						<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-[12px]">
+							<button
+								type="button"
+								onClick={() => setDimension("platform")}
+								className={`rounded px-2.5 py-1 font-medium transition-colors ${
+									dimension === "platform"
+										? "bg-brand-500 text-white"
+										: "text-design-textSecondary hover:text-design-text"
+								}`}
+							>
+								按平台
+							</button>
+							<button
+								type="button"
+								onClick={() => setDimension("account")}
+								className={`rounded px-2.5 py-1 font-medium transition-colors ${
+									dimension === "account"
+										? "bg-brand-500 text-white"
+										: "text-design-textSecondary hover:text-design-text"
+								}`}
+							>
+								按账号
+							</button>
+						</div>
 
-					<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-[12px]">
-						<button
-							type="button"
-							onClick={() => setRange("all")}
-							className={`rounded px-2.5 py-1 font-medium transition-colors ${
-								range === "all"
-									? "bg-brand-500 text-white"
-									: "text-design-textSecondary hover:text-design-text"
-							}`}
-						>
-							全部记录
-						</button>
-						<button
-							type="button"
-							onClick={() => {
-								setReferenceNow(Date.now());
-								setRange("7d");
-							}}
-							className={`rounded px-2.5 py-1 font-medium transition-colors ${
-								range === "7d"
-									? "bg-brand-500 text-white"
-									: "text-design-textSecondary hover:text-design-text"
-							}`}
-						>
-							最近 7 天
-						</button>
+						<div className="inline-flex rounded-md border border-design-border bg-design-background p-0.5 text-[12px]">
+							<button
+								type="button"
+								onClick={() => setRange("all")}
+								className={`rounded px-2.5 py-1 font-medium transition-colors ${
+									range === "all"
+										? "bg-brand-500 text-white"
+										: "text-design-textSecondary hover:text-design-text"
+								}`}
+							>
+								全部记录
+							</button>
+							<button
+								type="button"
+								onClick={() => {
+									setReferenceNow(Date.now());
+									setRange("7d");
+								}}
+								className={`rounded px-2.5 py-1 font-medium transition-colors ${
+									range === "7d"
+										? "bg-brand-500 text-white"
+										: "text-design-textSecondary hover:text-design-text"
+								}`}
+							>
+								最近 7 天
+							</button>
+						</div>
 					</div>
 				</div>
-			</div>
+			) : null}
 
-			<div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+			{showKpis ? (
+				<div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
 				<Card className="border-design-border bg-white">
 					<CardContent className="p-4">
 						<div className="flex items-center justify-between text-[12px] text-design-neutral">
@@ -327,6 +339,7 @@ export function DistributionInsights({
 					</CardContent>
 				</Card>
 			</div>
+			) : null}
 
 			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
 				<Card className="border-design-border bg-white">
@@ -372,17 +385,17 @@ export function DistributionInsights({
 								当前时间范围内暂无耗时统计
 							</div>
 						) : (
-							<div className="h-64">
+							<div style={{ height: durationChartHeight }}>
 								<ResponsiveContainer width="100%" height="100%">
 									<BarChart
 										data={durationChartData}
 										layout="vertical"
-										margin={{ top: 4, right: 16, bottom: 4, left: 4 }}
+										margin={{ top: 6, right: 20, bottom: 4, left: 8 }}
 									>
 										<CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f3" />
 										<XAxis
 											type="number"
-											tick={{ fontSize: 10, fill: "#9c9c9c" }}
+											tick={{ fontSize: 11, fill: "#9c9c9c" }}
 											tickLine={false}
 											axisLine={{ stroke: "#e8e8ec" }}
 											tickFormatter={(val) => (durationMetric === "avg" ? `${val}s` : `${val}m`)}
@@ -390,13 +403,17 @@ export function DistributionInsights({
 										<YAxis
 											type="category"
 											dataKey="name"
-											width={dimension === "platform" ? 84 : 112}
-											tick={{ fontSize: 11, fill: "#6b6b6b" }}
+											width={yAxisWidth}
+											tick={{ fontSize: 11, fill: "#52525b" }}
 											tickLine={false}
 											axisLine={false}
 										/>
 										<Tooltip
 											contentStyle={tooltipStyle}
+											labelFormatter={(label, payload) => {
+												const row = payload?.[0]?.payload as { fullName?: string } | undefined;
+												return row?.fullName || String(label);
+											}}
 											formatter={(_val, _name, item) => {
 												const row = item?.payload as {
 													avgDurationSec?: number;
@@ -410,7 +427,7 @@ export function DistributionInsights({
 												];
 											}}
 										/>
-										<Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18}>
+										<Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={18} isAnimationActive={false}>
 											{durationChartData.map((entry) => (
 												<Cell key={entry.key} fill={entry.color} />
 											))}
@@ -435,25 +452,25 @@ export function DistributionInsights({
 								当前时间范围内暂无分发产出记录
 							</div>
 						) : (
-							<div className="h-64">
+							<div style={{ height: outcomeChartHeight }}>
 								<ResponsiveContainer width="100%" height="100%">
 									<BarChart
 										data={outcomeChartData}
 										layout="vertical"
-										margin={{ top: 4, right: 16, bottom: 4, left: 4 }}
+										margin={{ top: 6, right: 20, bottom: 8, left: 8 }}
 									>
 										<CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f3" />
 										<XAxis
 											type="number"
-											tick={{ fontSize: 10, fill: "#9c9c9c" }}
+											tick={{ fontSize: 11, fill: "#9c9c9c" }}
 											tickLine={false}
 											axisLine={{ stroke: "#e8e8ec" }}
 										/>
 										<YAxis
 											type="category"
 											dataKey="name"
-											width={dimension === "platform" ? 84 : 112}
-											tick={{ fontSize: 11, fill: "#6b6b6b" }}
+											width={yAxisWidth}
+											tick={{ fontSize: 11, fill: "#52525b" }}
 											tickLine={false}
 											axisLine={false}
 										/>
@@ -470,9 +487,9 @@ export function DistributionInsights({
 											iconSize={8}
 											formatter={(value) => <span style={{ color: "#6b6b6b", fontSize: 11 }}>{value}</span>}
 										/>
-										<Bar dataKey="published" name="正式发布" stackId="runs" fill="#10b981" barSize={16} />
-										<Bar dataKey="drafts" name="草稿" stackId="runs" fill="#f59e0b" barSize={16} />
-										<Bar dataKey="failed" name="失败" stackId="runs" fill="#ef4444" radius={[0, 4, 4, 0]} barSize={16} />
+										<Bar dataKey="published" name="正式发布" stackId="runs" fill="#10b981" barSize={16} isAnimationActive={false} />
+										<Bar dataKey="drafts" name="草稿" stackId="runs" fill="#f59e0b" barSize={16} isAnimationActive={false} />
+										<Bar dataKey="failed" name="失败" stackId="runs" fill="#ef4444" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false} />
 									</BarChart>
 								</ResponsiveContainer>
 							</div>
@@ -481,7 +498,7 @@ export function DistributionInsights({
 				</Card>
 			</div>
 
-			{tableRows.length > 0 ? (
+			{showTable && tableRows.length > 0 ? (
 				<Card className="border-design-border bg-white">
 					<CardHeader className="pb-2">
 						<CardTitle className="flex items-center gap-2 text-base">

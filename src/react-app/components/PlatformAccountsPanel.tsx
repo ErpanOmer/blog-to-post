@@ -21,7 +21,8 @@ import { PlatformAccountForm } from "./PlatformAccountForm";
 import { PlatformAccountList } from "./PlatformAccountList";
 import { getVerifyStaleDays } from "@/react-app/utils/account-health";
 import { buildAccountAnalytics } from "@/react-app/utils/publish-analytics";
-import { Loader2, Plus, ShieldCheck } from "lucide-react";
+import { Loader2, Plus, ShieldCheck, User } from "lucide-react";
+import { SectionCard } from "@/react-app/components/SectionCard";
 import {
   PUBLISHABLE_PLATFORMS,
   isPublishablePlatform,
@@ -281,22 +282,7 @@ export function PlatformAccountsPanel() {
   ].filter(Boolean).join(" · ");
 
   return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <p className="text-[13px] text-design-textSecondary">管理分发所需的平台认证信息</p>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleBatchVerify} disabled={batchVerifying || loading} className="gap-1.5 self-start md:self-auto">
-            {batchVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-            批量验证
-          </Button>
-          <Button variant="default" size="sm" onClick={() => setFormOpen(true)} className="gap-1.5 self-start md:self-auto">
-            <Plus className="h-3.5 w-3.5" />
-            新增账号
-          </Button>
-        </div>
-      </div>
-
+    <div className="space-y-4 page-enter">
       {/* Data visualization */}
       {!loading && accounts.length > 0 ? (
         <AccountsInsightsCharts
@@ -306,41 +292,61 @@ export function PlatformAccountsPanel() {
         />
       ) : null}
 
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {platformFilters.map((item) => (
-          <button
-            key={item.value}
-            onClick={() => setFilter(item.value)}
-            className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all duration-200 ${
-              filter === item.value
-                ? "bg-brand-500 text-white"
-                : "text-design-textSecondary hover:bg-design-background hover:text-design-text"
-            }`}
-          >
-            {item.value !== "all" ? <PlatformLogo platform={item.value} size="xs" className="mr-1 inline-flex ring-0 shadow-none" /> : null}
-            {item.label}
-          </button>
-        ))}
-        <span className="ml-auto text-[12px] text-design-neutral">{healthSummary}</span>
-      </div>
+      <SectionCard
+        title="平台账号管理"
+        description="管理多平台分发所需的认证信息。"
+        icon={<User className="h-5 w-5" />}
+        action={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleBatchVerify} disabled={batchVerifying || loading} className="gap-1.5">
+              {batchVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+              批量验证
+            </Button>
+            <Button variant="default" size="sm" onClick={() => setFormOpen(true)} className="gap-1.5">
+              <Plus className="h-3.5 w-3.5" />
+              新增账号
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {/* Filter bar */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {platformFilters.map((item) => (
+              <button
+                key={item.value}
+                onClick={() => setFilter(item.value)}
+                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-all duration-200 ${
+                  filter === item.value
+                    ? "bg-brand-500 text-white"
+                    : "text-design-textSecondary hover:bg-design-background hover:text-design-text"
+                }`}
+              >
+                {item.value !== "all" ? <PlatformLogo platform={item.value} size="xs" className="mr-1 inline-flex ring-0 shadow-none" /> : null}
+                {item.label}
+              </button>
+            ))}
+            <span className="ml-auto text-[12px] text-design-neutral">{healthSummary}</span>
+          </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center rounded-xl border border-dashed border-design-border bg-design-background py-16">
-          <Loader2 className="h-6 w-6 animate-spin text-design-neutral" />
+          {loading ? (
+            <div className="flex items-center justify-center rounded-xl border border-dashed border-design-border bg-design-background py-16">
+              <Loader2 className="h-6 w-6 animate-spin text-design-neutral" />
+            </div>
+          ) : (
+            <PlatformAccountList
+              accounts={filteredAccounts}
+              onEdit={(account) => {
+                setEditingAccount(account);
+                setFormOpen(true);
+              }}
+              onDelete={handleDelete}
+              onToggleActive={handleToggleActive}
+              platformSettings={platformSettings}
+            />
+          )}
         </div>
-      ) : (
-        <PlatformAccountList
-          accounts={filteredAccounts}
-          onEdit={(account) => {
-            setEditingAccount(account);
-            setFormOpen(true);
-          }}
-          onDelete={handleDelete}
-          onToggleActive={handleToggleActive}
-          platformSettings={platformSettings}
-        />
-      )}
+      </SectionCard>
 
       <PlatformAccountForm
         open={formOpen}
