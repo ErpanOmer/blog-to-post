@@ -193,7 +193,7 @@ async function updateTaskProgress(
 	});
 }
 
-function isProcessingTaskStale(task: PublishTask, now = Date.now()): boolean {
+export function isProcessingTaskStale(task: PublishTask, now = Date.now()): boolean {
 	return task.status === "processing" && now - task.updatedAt > PROCESSING_TASK_STALE_TIMEOUT_MS;
 }
 

@@ -6,20 +6,34 @@ import {
 	createPublishTaskService,
 	failStaleProcessingTasks,
 	getPublishTaskStatus,
+	isProcessingTaskStale,
 	cancelPublishTask,
 	quickPublish,
 } from "@/worker/services/publish";
 import {
+	buildListAccountStatisticsStatement,
+	buildListArticlePublicationsStatement,
+	buildListPublishTasksStatement,
 	listPublishTasks,
 	listPublishTaskSteps,
 	listArticlePublications,
+	mapAccountStatisticsRow,
+	parsePublishTaskRow,
 	deletePublishTask,
 	deletePublishTasks,
 	clearPublishTasks,
 	deletePublishTasksOlderThan,
 	PUBLISH_TASK_RETENTION_MS,
+	type AccountStatisticsDbRow,
+	type PublishTaskDbRow,
 } from "@/worker/db/publications";
-import { getPlatformAccount } from "@/worker/db/platform-accounts";
+import {
+	buildListPlatformAccountsSummaryStatement,
+	getPlatformAccount,
+	mapPlatformAccountSummary,
+	type PlatformAccountRow,
+} from "@/worker/db/platform-accounts";
+import type { ArticlePublication } from "@/worker/types/publications";
 import {
 	PublishErrorCodes,
 	type PublishErrorCode,
@@ -218,7 +232,6 @@ app.get("/tasks", async (c) => {
 	const requestId = createRequestId();
 	try {
 		const cutoff = await pruneExpiredPublishTasks(c.env.DB);
-		await failStaleProcessingTasks(c.env.DB);
 		const status = parseTaskStatus(c.req.query("status"));
 		const limitRaw = c.req.query("limit");
 		const offsetRaw = c.req.query("offset");
@@ -239,15 +252,60 @@ app.get("/tasks", async (c) => {
 			});
 		}
 
-		const tasks = await listPublishTasks(c.env.DB, {
+		const listFilters = {
 			status,
 			limit: parsedLimit,
 			offset: parsedOffset,
 			minCreatedAt: cutoff,
-		});
+		};
+		const [processingRes, tasksRes] = await c.env.DB.batch([
+			buildListPublishTasksStatement(c.env.DB, { status: "processing", limit: 100 }),
+			buildListPublishTasksStatement(c.env.DB, listFilters),
+		]);
+		const now = Date.now();
+		const processingTasks = ((processingRes.results ?? []) as PublishTaskDbRow[]).map(parsePublishTaskRow);
+		if (processingTasks.some((task) => isProcessingTaskStale(task, now))) {
+			await failStaleProcessingTasks(c.env.DB, now);
+			const refreshed = await listPublishTasks(c.env.DB, listFilters);
+			return c.json(refreshed);
+		}
+		const tasks = ((tasksRes.results ?? []) as PublishTaskDbRow[]).map(parsePublishTaskRow);
 		return c.json(tasks);
 	} catch (error) {
 		return jsonError(c, requestId, error, PublishErrorCodes.INVALID_REQUEST);
+	}
+});
+
+// Aggregated dashboard core data in a single D1 batch roundtrip
+app.get("/dashboard", async (c) => {
+	const requestId = createRequestId();
+	try {
+		const cutoff = await pruneExpiredPublishTasks(c.env.DB);
+		const taskFilters = { limit: 80, minCreatedAt: cutoff };
+		const [accountsRes, statsRes, publicationsRes, tasksRes, processingRes] = await c.env.DB.batch([
+			buildListPlatformAccountsSummaryStatement(c.env.DB),
+			buildListAccountStatisticsStatement(c.env.DB, undefined, { includeHistory: false }),
+			buildListArticlePublicationsStatement(c.env.DB),
+			buildListPublishTasksStatement(c.env.DB, taskFilters),
+			buildListPublishTasksStatement(c.env.DB, { status: "processing", limit: 100 }),
+		]);
+
+		const accounts = ((accountsRes.results ?? []) as PlatformAccountRow[]).map(mapPlatformAccountSummary);
+		const accountStats = ((statsRes.results ?? []) as AccountStatisticsDbRow[]).map((row) =>
+			mapAccountStatisticsRow(row, false),
+		);
+		const publications = (publicationsRes.results ?? []) as ArticlePublication[];
+		const processingTasks = ((processingRes.results ?? []) as PublishTaskDbRow[]).map(parsePublishTaskRow);
+		const now = Date.now();
+		let tasks = ((tasksRes.results ?? []) as PublishTaskDbRow[]).map(parsePublishTaskRow);
+		if (processingTasks.some((task) => isProcessingTaskStale(task, now))) {
+			await failStaleProcessingTasks(c.env.DB, now);
+			tasks = await listPublishTasks(c.env.DB, taskFilters);
+		}
+
+		return c.json({ accounts, accountStats, publications, tasks });
+	} catch (error) {
+		return jsonError(c, requestId, error);
 	}
 });
 

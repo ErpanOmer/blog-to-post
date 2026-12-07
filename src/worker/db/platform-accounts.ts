@@ -19,7 +19,7 @@ export interface PlatformAccount {
 	updatedAt: number;
 }
 
-type PlatformAccountRow = Omit<
+export type PlatformAccountRow = Omit<
 	PlatformAccount,
 	"createdAt" | "updatedAt" | "isActive" | "isVerified" | "lastVerifiedAt"
 > & {
@@ -128,7 +128,7 @@ async function refreshExistingPlatformAccountProfile(
 const ACCOUNT_SUMMARY_COLUMNS =
 	"id, platform, userId, userName, avatar, description, isActive, isVerified, lastVerifiedAt, createdAt, updatedAt";
 
-function mapPlatformAccountSummary(row: PlatformAccountRow): PlatformAccount {
+export function mapPlatformAccountSummary(row: PlatformAccountRow): PlatformAccount {
 	return {
 		...row,
 		userId: row.userId ?? null,
@@ -144,6 +144,20 @@ function mapPlatformAccountSummary(row: PlatformAccountRow): PlatformAccount {
 	};
 }
 
+export function buildListPlatformAccountsSummaryStatement(
+	db: D1Database,
+	platform?: PlatformType,
+): D1PreparedStatement {
+	let query = `SELECT ${ACCOUNT_SUMMARY_COLUMNS} FROM platform_accounts`;
+	const params: unknown[] = [];
+	if (platform) {
+		query += " WHERE platform = ?";
+		params.push(platform);
+	}
+	query += " ORDER BY createdAt DESC";
+	return db.prepare(query).bind(...params);
+}
+
 export async function listPlatformAccounts(
 	db: D1Database,
 	platform?: PlatformType,
@@ -151,9 +165,12 @@ export async function listPlatformAccounts(
 	options?: { includeToken?: boolean },
 ): Promise<PlatformAccount[]> {
 	const includeToken = options?.includeToken !== false;
-	let query = includeToken
-		? "SELECT * FROM platform_accounts"
-		: `SELECT ${ACCOUNT_SUMMARY_COLUMNS} FROM platform_accounts`;
+	if (!includeToken) {
+		const result = await buildListPlatformAccountsSummaryStatement(db, platform).all<PlatformAccountRow>();
+		return (result.results ?? []).map(mapPlatformAccountSummary);
+	}
+
+	let query = "SELECT * FROM platform_accounts";
 	const params: unknown[] = [];
 
 	if (platform) {
@@ -164,11 +181,7 @@ export async function listPlatformAccounts(
 	query += " ORDER BY createdAt DESC";
 
 	const result = await db.prepare(query).bind(...params).all<PlatformAccountRow>();
-	const rows = result.results ?? [];
-	if (!includeToken) {
-		return rows.map(mapPlatformAccountSummary);
-	}
-	return Promise.all(rows.map((row) => mapPlatformAccount(row, encryptionKey)));
+	return Promise.all((result.results ?? []).map((row) => mapPlatformAccount(row, encryptionKey)));
 }
 
 export async function getPlatformAccount(

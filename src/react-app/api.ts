@@ -697,6 +697,17 @@ export async function validateAllArticlePublicationLinks(): Promise<{
 	);
 }
 
+export interface DashboardData {
+	accounts: PlatformAccount[];
+	accountStats: AccountStatistics[];
+	publications: ArticlePublication[];
+	tasks: PublishTask[];
+}
+
+export async function getDashboardData(): Promise<DashboardData> {
+	return parseJson<DashboardData>(await fetch("/api/publish/dashboard"));
+}
+
 export async function getPublications(filters?: {
 	articleId?: string;
 	accountId?: string;

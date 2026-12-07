@@ -28,13 +28,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import {
-	getAccountStatistics,
 	getBackupOverview,
 	getBackupStatus,
 	getBackupVersions,
-	getPlatformAccounts,
-	getPublications,
-	getPublishTasks,
+	getDashboardData,
 	type BackupOverview,
 	type BackupStatus,
 	type BackupVersion,
@@ -157,17 +154,12 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
 		void (async () => {
 			setIsLoading(true);
 			try {
-				const [stats, platformAccounts, publicationHistory, recentTasks] = await Promise.all([
-					getAccountStatistics().catch(() => [] as AccountStatistics[]),
-					getPlatformAccounts(undefined, { includeToken: false }).catch(() => [] as PlatformAccount[]),
-					getPublications().catch(() => [] as ArticlePublication[]),
-					getPublishTasks(undefined, 80).catch(() => [] as PublishTask[]),
-				]);
+				const data = await getDashboardData();
 				if (cancelled) return;
-				setAccountStats(stats);
-				setAccounts(platformAccounts);
-				setPublications(publicationHistory);
-				setTasks(recentTasks);
+				setAccountStats(data.accountStats);
+				setAccounts(data.accounts);
+				setPublications(data.publications);
+				setTasks(data.tasks);
 			} catch (error) {
 				console.error("加载 Dashboard 核心数据失败", error);
 			} finally {

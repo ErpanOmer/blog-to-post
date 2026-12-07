@@ -128,10 +128,69 @@ export async function getArticlePublication(db: D1Database, id: string): Promise
   return result ?? null;
 }
 
-export async function listArticlePublications(
+export interface PublishTaskDbRow {
+  id: string;
+  type: PublishTaskType;
+  status: PublishTaskStatus;
+  articleIds: string;
+  accountConfigs: string;
+  scheduleTime: number | null;
+  currentStep: number;
+  idempotencyKey: string | null;
+  totalSteps: number;
+  progressData: string | null;
+  resultData: string | null;
+  errorData: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+  updatedAt: number;
+}
+
+export function parsePublishTaskRow(row: PublishTaskDbRow): PublishTask {
+  return {
+    ...row,
+    articleIds: JSON.parse(row.articleIds),
+    accountConfigs: JSON.parse(row.accountConfigs),
+    progressData: row.progressData ? JSON.parse(row.progressData) : null,
+    resultData: row.resultData ? JSON.parse(row.resultData) : null,
+    errorData: row.errorData ? JSON.parse(row.errorData) : null,
+  };
+}
+
+export interface AccountStatisticsDbRow {
+  accountId: string;
+  platform: PlatformType;
+  totalPublished: number;
+  totalDrafts: number;
+  totalFailed: number;
+  lastPublishedAt: number | null;
+  lastPublishedArticleId: string | null;
+  publishHistory?: string | null;
+  updatedAt: number;
+}
+
+export function mapAccountStatisticsRow(
+  row: AccountStatisticsDbRow,
+  includeHistory = false,
+): AccountStatistics {
+  return {
+    accountId: row.accountId,
+    platform: row.platform,
+    totalPublished: row.totalPublished,
+    totalDrafts: row.totalDrafts,
+    totalFailed: row.totalFailed,
+    lastPublishedAt: row.lastPublishedAt,
+    lastPublishedArticleId: row.lastPublishedArticleId,
+    updatedAt: row.updatedAt,
+    publishHistory: includeHistory && row.publishHistory ? JSON.parse(row.publishHistory) : [],
+  };
+}
+
+export function buildListArticlePublicationsStatement(
   db: D1Database,
-  filters?: { articleId?: string; accountId?: string; platform?: PlatformType; status?: PublicationStatus }
-): Promise<ArticlePublication[]> {
+  filters?: { articleId?: string; accountId?: string; platform?: PlatformType; status?: PublicationStatus },
+): D1PreparedStatement {
   let query = "SELECT * FROM article_publications WHERE 1=1";
   const params: unknown[] = [];
 
@@ -153,8 +212,14 @@ export async function listArticlePublications(
   }
 
   query += " ORDER BY updatedAt DESC, createdAt DESC";
+  return db.prepare(query).bind(...params);
+}
 
-  const result = await db.prepare(query).bind(...params).all<ArticlePublication>();
+export async function listArticlePublications(
+  db: D1Database,
+  filters?: { articleId?: string; accountId?: string; platform?: PlatformType; status?: PublicationStatus }
+): Promise<ArticlePublication[]> {
+  const result = await buildListArticlePublicationsStatement(db, filters).all<ArticlePublication>();
   return result.results ?? [];
 }
 
@@ -337,10 +402,10 @@ export async function getPublishTaskByIdempotencyKey(
   };
 }
 
-export async function listPublishTasks(
+export function buildListPublishTasksStatement(
   db: D1Database,
-  filters?: { status?: PublishTaskStatus; limit?: number; offset?: number; minCreatedAt?: number }
-): Promise<PublishTask[]> {
+  filters?: { status?: PublishTaskStatus; limit?: number; offset?: number; minCreatedAt?: number },
+): D1PreparedStatement {
   let query = "SELECT * FROM publish_tasks WHERE 1=1";
   const params: unknown[] = [];
 
@@ -364,33 +429,15 @@ export async function listPublishTasks(
     }
   }
 
-  const result = await db.prepare(query).bind(...params).all<{
-    id: string;
-    type: PublishTaskType;
-    status: PublishTaskStatus;
-    articleIds: string;
-    accountConfigs: string;
-    scheduleTime: number | null;
-    currentStep: number;
-    idempotencyKey: string | null;
-    totalSteps: number;
-    progressData: string | null;
-    resultData: string | null;
-    errorData: string | null;
-    createdAt: number;
-    startedAt: number | null;
-    completedAt: number | null;
-    updatedAt: number;
-  }>();
+  return db.prepare(query).bind(...params);
+}
 
-  return (result.results ?? []).map(row => ({
-    ...row,
-    articleIds: JSON.parse(row.articleIds),
-    accountConfigs: JSON.parse(row.accountConfigs),
-    progressData: row.progressData ? JSON.parse(row.progressData) : null,
-    resultData: row.resultData ? JSON.parse(row.resultData) : null,
-    errorData: row.errorData ? JSON.parse(row.errorData) : null,
-  }));
+export async function listPublishTasks(
+  db: D1Database,
+  filters?: { status?: PublishTaskStatus; limit?: number; offset?: number; minCreatedAt?: number }
+): Promise<PublishTask[]> {
+  const result = await buildListPublishTasksStatement(db, filters).all<PublishTaskDbRow>();
+  return (result.results ?? []).map(parsePublishTaskRow);
 }
 
 export async function getPendingScheduledTasks(db: D1Database): Promise<PublishTask[]> {
@@ -762,11 +809,11 @@ export async function createOrUpdateAccountStatistics(
   return stats;
 }
 
-export async function listAccountStatistics(
+export function buildListAccountStatisticsStatement(
   db: D1Database,
   platform?: PlatformType,
-  options?: { includeHistory?: boolean }
-): Promise<AccountStatistics[]> {
+  options?: { includeHistory?: boolean },
+): D1PreparedStatement {
   const includeHistory = options?.includeHistory === true;
   const columns = includeHistory
     ? "accountId, platform, totalPublished, totalDrafts, totalFailed, lastPublishedAt, lastPublishedArticleId, publishHistory, updatedAt"
@@ -780,28 +827,15 @@ export async function listAccountStatistics(
   }
 
   query += " ORDER BY updatedAt DESC";
+  return db.prepare(query).bind(...params);
+}
 
-  const result = await db.prepare(query).bind(...params).all<{
-    accountId: string;
-    platform: PlatformType;
-    totalPublished: number;
-    totalDrafts: number;
-    totalFailed: number;
-    lastPublishedAt: number | null;
-    lastPublishedArticleId: string | null;
-    publishHistory?: string | null;
-    updatedAt: number;
-  }>();
-
-  return (result.results ?? []).map(row => ({
-    accountId: row.accountId,
-    platform: row.platform,
-    totalPublished: row.totalPublished,
-    totalDrafts: row.totalDrafts,
-    totalFailed: row.totalFailed,
-    lastPublishedAt: row.lastPublishedAt,
-    lastPublishedArticleId: row.lastPublishedArticleId,
-    updatedAt: row.updatedAt,
-    publishHistory: includeHistory && row.publishHistory ? JSON.parse(row.publishHistory) : [],
-  }));
+export async function listAccountStatistics(
+  db: D1Database,
+  platform?: PlatformType,
+  options?: { includeHistory?: boolean }
+): Promise<AccountStatistics[]> {
+  const includeHistory = options?.includeHistory === true;
+  const result = await buildListAccountStatisticsStatement(db, platform, options).all<AccountStatisticsDbRow>();
+  return (result.results ?? []).map((row) => mapAccountStatisticsRow(row, includeHistory));
 }
