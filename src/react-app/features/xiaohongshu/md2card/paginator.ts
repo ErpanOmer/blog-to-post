@@ -10,20 +10,18 @@ import {
 	type CardSlide,
 	type CardTheme,
 	type ContentBlock,
+	type ImageDimensionsMap,
 } from "./types";
 
-function computeInnerCardHeight(theme: CardTheme, format: CardOutputFormat): number {
+function computeInnerBodyHeight(theme: CardTheme, format: CardOutputFormat): number {
 	return Math.max(
-		520,
+		600,
 		format.height
-			- theme.layout.padding * 2
+			- theme.layout.paddingTop
+			- theme.layout.paddingBottom
 			- theme.layout.headerHeight
 			- theme.layout.footerHeight
-			- 28 // card vertical margin (14 * 2)
-			- 4 // card border (2 * 2)
-			- theme.layout.cardPadding * 2
-			- theme.layout.accentBarHeight
-			- 20, // accent bar marginBottom
+			- 44, // breathing space below running header & above running footer
 	);
 }
 
@@ -38,30 +36,29 @@ function balanceInlineMarkdownSplit(head: string, tail: string): [string, string
 	let h = head.trim();
 	let t = tail.trim();
 
-	// Balance bold (**...**) delimiters if a split fell inside a bold span.
 	const boldCount = (h.match(/\*\*/g) ?? []).length;
 	if (boldCount % 2 === 1) {
 		h = `${h}**`;
 		t = `**${t}`;
 	}
 
-	// Balance inline code (`...`) delimiters if a split fell inside an inline code span.
 	const codeCount = (h.match(/`/g) ?? []).length;
 	if (codeCount % 2 === 1) {
 		h = `${h}\``;
 		t = `\`${t}`;
 	}
 
-	h = h.replace(/\*\*\*\*/g, "").replace(/``/g, "").trim();
-	t = t.replace(/\*\*\*\*/g, "").replace(/``/g, "").trim();
+	const strikeCount = (h.match(/~~/g) ?? []).length;
+	if (strikeCount % 2 === 1) {
+		h = `${h}~~`;
+		t = `~~${t}`;
+	}
+
+	h = h.replace(/\*\*\*\*/g, "").replace(/~~~~/g, "").replace(/``/g, "").trim();
+	t = t.replace(/\*\*\*\*/g, "").replace(/~~~~/g, "").replace(/``/g, "").trim();
 	return [h, t];
 }
 
-/**
- * Splits a paragraph or blockquote cleanly into [head, tail] without dropping
- * a single character so the current card fills naturally and the remainder
- * continues at the top of the next card.
- */
 function splitTextBlockToFit(
 	block: ContentBlock,
 	remainingHeight: number,
@@ -76,7 +73,7 @@ function splitTextBlockToFit(
 	}
 
 	const text = block.content;
-	// 1. Prefer splitting on sentence boundaries.
+	// 1. Prefer sentence boundaries.
 	const sentenceParts = text.split(/(?<=[。！？；.!?;])\s*/).filter(Boolean);
 	if (sentenceParts.length > 1) {
 		let headText = "";
@@ -105,7 +102,7 @@ function splitTextBlockToFit(
 		}
 	}
 
-	// 2. Fallback: split on clause punctuation (comma / pause mark / colon).
+	// 2. Fallback: clause punctuation.
 	const clauseParts = text.split(/(?<=[，,、：:])\s*/).filter(Boolean);
 	if (clauseParts.length > 1) {
 		let headText = "";
@@ -134,7 +131,7 @@ function splitTextBlockToFit(
 		}
 	}
 
-	// 3. Final fallback for an unbroken mega-sentence: binary search largest fitting prefix on a safe boundary.
+	// 3. Final fallback: binary search largest fitting prefix on a word-safe boundary.
 	const chars = Array.from(text);
 	if (chars.length < 16) return null;
 
@@ -153,9 +150,8 @@ function splitTextBlockToFit(
 	}
 	if (best <= 0 || best >= chars.length) return null;
 
-	// Avoid splitting inside an ASCII word or markdown **bold** / `code` delimiter when possible.
 	let cut = best;
-	while (cut > 8 && /[A-Za-z0-9*_`]/.test(chars[cut - 1]) && /[A-Za-z0-9*_`]/.test(chars[cut])) {
+	while (cut > 8 && /[A-Za-z0-9*_`~]/.test(chars[cut - 1]) && /[A-Za-z0-9*_`~]/.test(chars[cut])) {
 		cut -= 1;
 	}
 	const [headStr, tailStr] = balanceInlineMarkdownSplit(
@@ -280,15 +276,21 @@ function splitTableBlockToFit(
 	};
 }
 
+function truncateRunningHead(text: string, maxChars = 26): string {
+	const chars = Array.from(text.trim());
+	if (chars.length <= maxChars) return chars.join("");
+	return `${chars.slice(0, maxChars - 1).join("")}…`;
+}
+
 export function paginateMarkdownToSlides(
 	markdown: string,
 	theme: CardTheme,
 	options: {
 		coverTitle?: string;
 		fallbackTitle?: string;
-		tags?: string[];
 		maxPages?: number;
 		format?: CardOutputFormat;
+		imageDimensions?: ImageDimensionsMap;
 	} = {},
 ): CardSlide[] {
 	const format = options.format ?? XIAOHONGSHU_CARD_FORMAT;
@@ -296,11 +298,12 @@ export function paginateMarkdownToSlides(
 	const maxContentPages = maxPages - 1;
 	const parsed = parseMarkdownToBlocks(markdown, options.fallbackTitle);
 	const resolvedCoverTitle = (options.coverTitle || "").trim() || parsed.coverTitle;
+	const shortBookTitle = truncateRunningHead(resolvedCoverTitle, 18);
 
-	const config = createEstimationConfig(theme, format);
-	const innerCardHeight = computeInnerCardHeight(theme, format);
-	// Fill cards closely (~93% height budget) to avoid large blank gaps while preventing clipping.
-	const availableHeight = Math.floor(innerCardHeight * 0.93);
+	const config = createEstimationConfig(theme, format, options.imageDimensions);
+	const innerBodyHeight = computeInnerBodyHeight(theme, format);
+	// Fill ~94% of book body area so pages read like a full e-book page without clipping.
+	const availableHeight = Math.floor(innerBodyHeight * 0.94);
 	const minHeadingFollowHeight = Math.ceil(config.fontSize * config.lineHeight * 2 + config.blockSpacing);
 
 	const queue: ContentBlock[] = parsed.blocks.map((block) => makeEstimatedBlock(block, config));
@@ -309,7 +312,6 @@ export function paginateMarkdownToSlides(
 	let currentHeight = 0;
 
 	const commitPage = () => {
-		// Never leave a dangling horizontal divider at the very bottom of a card.
 		while (currentPage.length > 0 && currentPage[currentPage.length - 1].kind === "thematic-break") {
 			currentPage.pop();
 		}
@@ -332,16 +334,19 @@ export function paginateMarkdownToSlides(
 			continue;
 		}
 
-		// Keep blog `---` horizontal rules as subtle in-flow dividers, never at the top of a fresh card.
 		if (block.kind === "thematic-break" && currentPage.length === 0) {
 			continue;
 		}
 
 		const remaining = availableHeight - currentHeight;
 
-		// Prevent orphaned headings at the bottom of a card: ensure room for heading + at least 2 body lines.
+		// Prevent orphaned headings at the bottom of a page: require room for heading + next image or 2 lines of body.
 		if (block.kind === "heading" && currentPage.length > 0) {
-			if (block.estimatedHeight + minHeadingFollowHeight > remaining) {
+			const nextBlock = queue[0];
+			const requiredFollowHeight = nextBlock?.kind === "image"
+				? nextBlock.estimatedHeight
+				: minHeadingFollowHeight;
+			if (block.estimatedHeight + requiredFollowHeight > remaining) {
 				commitPage();
 				if (pages.length >= maxContentPages) break;
 				currentPage.push(block);
@@ -350,14 +355,14 @@ export function paginateMarkdownToSlides(
 			}
 		}
 
-		// Fits cleanly in remaining space on current card.
+		// Fits cleanly in remaining space on current page.
 		if (block.estimatedHeight <= remaining) {
 			currentPage.push(block);
 			currentHeight += block.estimatedHeight;
 			continue;
 		}
 
-		// Does not fit whole in remaining space: try lossless splitting to fill the current card first.
+		// Try lossless splitting for splittable text/list/code/table blocks (never split images).
 		const isFreshPage = currentPage.length === 0;
 		let split: { head: ContentBlock; tail: ContentBlock } | null = null;
 		if (block.kind === "paragraph" || block.kind === "blockquote") {
@@ -378,7 +383,7 @@ export function paginateMarkdownToSlides(
 			continue;
 		}
 
-		// Cannot split meaningfully into remaining space: move whole block to next card.
+		// Move unsplittable block (e.g. image or tall short-block) to next page; carry a trailing heading with it.
 		if (!isFreshPage) {
 			const lastBlock = currentPage[currentPage.length - 1];
 			if (lastBlock?.kind === "heading" && currentPage.length > 1) {
@@ -395,7 +400,7 @@ export function paginateMarkdownToSlides(
 			continue;
 		}
 
-		// Single unsplittable block taller than an entire empty card: place it as-is to guarantee progress.
+		// Single unsplittable block taller than an empty page: place as-is to guarantee progress.
 		currentPage.push(block);
 		currentHeight += block.estimatedHeight;
 		commitPage();
@@ -415,18 +420,38 @@ export function paginateMarkdownToSlides(
 		},
 	];
 
-	let carryTitle = resolvedCoverTitle;
+	// Authentic WeRead / book running-head tracking:
+	// - If a page starts with a heading, that heading is its running header.
+	// - Otherwise, it carries the active chapter heading from previous pages (or book title before any heading).
+	// - Any H2 (or H3 before any H2) encountered on the page updates the active chapter for subsequent pages.
+	let activeChapter = resolvedCoverTitle;
+	let hasSeenH2 = false;
+
 	pages.forEach((pageBlocks, index) => {
-		const headingBlock = pageBlocks.find((b) => b.kind === "heading");
-		if (headingBlock) {
-			carryTitle = headingBlock.content.slice(0, 24);
+		const firstBlock = pageBlocks[0];
+		const pageHeader = firstBlock?.kind === "heading"
+			? truncateRunningHead(firstBlock.content)
+			: truncateRunningHead(activeChapter);
+
+		for (const blk of pageBlocks) {
+			if (blk.kind !== "heading") continue;
+			if (blk.level === 2) {
+				hasSeenH2 = true;
+				activeChapter = blk.content;
+			} else if (!hasSeenH2 && blk.level === 3) {
+				activeChapter = blk.content;
+			}
 		}
+
+		const pageNumber = index + 2;
 		slides.push({
 			type: "content",
-			title: carryTitle,
+			title: pageHeader,
+			bookTitle: shortBookTitle,
 			blocks: pageBlocks,
-			pageNumber: index + 2,
+			pageNumber,
 			totalPages,
+			readingProgress: Math.round((pageNumber / totalPages) * 100),
 			densityScale: 1,
 			trimmed: false,
 		});

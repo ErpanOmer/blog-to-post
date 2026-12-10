@@ -1,10 +1,9 @@
 import type {
-	XiaohongshuAdaptResult,
+	XiaohongshuCardFontSize,
 	XiaohongshuCardPack,
 	XiaohongshuCardThemeId,
 } from "@/shared/types";
 import type { Env } from "@/worker/types";
-import { createAIProvider } from "@/worker/ai/providers";
 import {
 	deleteStoredEntry,
 	getAppValue,
@@ -13,12 +12,8 @@ import {
 	putAppValue,
 	putStoredBytes,
 } from "@/worker/db/app-storage";
-import { safeParseJson } from "@/worker/utils/json-parser";
-import xiaohongshuPromptRaw from "@/worker/prompts/xiaohongshu.prompt.txt?raw";
-import { getPlatformPublishSettings } from "@/worker/services/platform-settings";
 import {
 	XIAOHONGSHU_MAX_TITLE_LENGTH,
-	countXiaohongshuTitleChars,
 	shortenXiaohongshuTitle,
 	stripImagesFromMarkdown,
 } from "@/shared/xiaohongshu-title";
@@ -33,6 +28,7 @@ const VALID_THEMES = new Set<XiaohongshuCardThemeId>([
 	"fresh-notes",
 	"tech-pulse",
 ]);
+const VALID_FONT_SIZES = new Set<XiaohongshuCardFontSize>(["sm", "md", "lg"]);
 
 interface StoredXiaohongshuPackMeta {
 	articleId: string;
@@ -41,7 +37,8 @@ interface StoredXiaohongshuPackMeta {
 	tags: string[];
 	cardMarkdown: string;
 	themeId: XiaohongshuCardThemeId;
-	sourceMode: "md2card" | "ai_md2card" | "article_images";
+	fontSize: XiaohongshuCardFontSize;
+	sourceMode: "md2card" | "article_images";
 	cardCount: number;
 	updatedAt: number;
 }
@@ -52,8 +49,16 @@ export interface SaveXiaohongshuPackInput {
 	tags?: string[];
 	cardMarkdown: string;
 	themeId?: XiaohongshuCardThemeId;
-	sourceMode?: "md2card" | "ai_md2card" | "article_images";
+	fontSize?: XiaohongshuCardFontSize;
+	sourceMode?: "md2card" | "article_images";
 	cardImagesBase64?: string[];
+}
+
+export interface DefaultXiaohongshuMeta {
+	title: string;
+	body: string;
+	tags: string[];
+	cardMarkdown: string;
 }
 
 export function trimToCodePoints(text: string, maxLength: number): string {
@@ -93,26 +98,36 @@ function normalizeThemeId(value: unknown): XiaohongshuCardThemeId {
 		: "editorial";
 }
 
-function buildFallbackCardMarkdown(title: string, content: string, summary?: string | null): string {
-	const trimmedContent = stripImagesFromMarkdown(content);
-	if (/^#\s+/m.test(trimmedContent)) {
-		return trimmedContent;
+function normalizeFontSize(value: unknown): XiaohongshuCardFontSize {
+	return typeof value === "string" && VALID_FONT_SIZES.has(value as XiaohongshuCardFontSize)
+		? (value as XiaohongshuCardFontSize)
+		: "md";
+}
+
+function normalizeSourceMode(value: unknown): "md2card" | "article_images" {
+	return value === "article_images" ? "article_images" : "md2card";
+}
+
+function buildDefaultCardMarkdown(title: string, content: string, summary?: string | null): string {
+	const normalizedContent = (content || "").replace(/\r\n/g, "\n").trim();
+	if (/^#\s+/m.test(normalizedContent)) {
+		return normalizedContent;
 	}
 	const parts = [`# ${title.trim() || "技术干货笔记"}`];
-	if (trimmedContent) {
-		parts.push(trimmedContent);
+	if (normalizedContent) {
+		parts.push(normalizedContent);
 	} else if (summary?.trim()) {
 		parts.push(summary.trim());
 	}
 	return parts.join("\n\n");
 }
 
-export function buildFallbackXiaohongshuAdaptation(input: {
+export function buildDefaultXiaohongshuMeta(input: {
 	title: string;
 	content: string;
 	summary?: string | null;
 	tags?: string[] | null;
-}): XiaohongshuAdaptResult {
+}): DefaultXiaohongshuMeta {
 	const rawTitle = input.title?.trim() || "技术干货分享";
 	const title = shortenXiaohongshuTitle(rawTitle, XIAOHONGSHU_MAX_TITLE_LENGTH);
 	const plainBody = stripMarkdownForCaption(input.content || "");
@@ -125,113 +140,8 @@ export function buildFallbackXiaohongshuAdaptation(input: {
 		title,
 		body: trimToCodePoints(combinedBody, 850),
 		tags: normalizeTags(input.tags ?? []),
-		cardMarkdown: buildFallbackCardMarkdown(rawTitle, input.content || "", input.summary),
-		usedAI: false,
+		cardMarkdown: buildDefaultCardMarkdown(rawTitle, input.content || "", input.summary),
 	};
-}
-
-function cleanCondenseTitleOutput(raw: string): string {
-	const firstLine = (raw || "")
-		.replace(/```[\s\S]*?```/g, "")
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.find(Boolean) ?? "";
-	return firstLine
-		.replace(/^#+\s*/, "")
-		.replace(/^["'「『《【]+|["'」』》】]+$/g, "")
-		.trim();
-}
-
-export async function adaptArticleForXiaohongshu(
-	env: Env,
-	input: {
-		title: string;
-		content: string;
-		summary?: string | null;
-		tags?: string[] | null;
-	},
-): Promise<XiaohongshuAdaptResult> {
-	const fallback = buildFallbackXiaohongshuAdaptation(input);
-
-	try {
-		const provider = createAIProvider(env);
-		const platformSettings = await getPlatformPublishSettings(env).catch(() => null);
-		const systemPrompt = platformSettings?.xiaohongshu?.aiPrompt?.trim() || xiaohongshuPromptRaw;
-		const cleanedContent = stripImagesFromMarkdown(input.content || "").slice(0, 12000);
-		const userPrompt = [
-			`原文章标题：${input.title || "未命名"}`,
-			input.summary?.trim() ? `原文章摘要：${input.summary.trim()}` : "",
-			input.tags?.length ? `原文章标签：${input.tags.join("、")}` : "",
-			"",
-			"原文章 Markdown 正文（已移除图片）：",
-			cleanedContent,
-		].filter(Boolean).join("\n");
-
-		const rawOutput = await provider.generateMarkdownContent(systemPrompt, userPrompt);
-		const parsed = safeParseJson<{
-			title?: unknown;
-			body?: unknown;
-			tags?: unknown;
-			cardMarkdown?: unknown;
-		} | null>(rawOutput, null);
-
-		if (!parsed || typeof parsed !== "object") {
-			return {
-				...fallback,
-				usedAI: false,
-				fallbackReason: "AI 返回结果未包含有效 JSON，已回退为默认模板",
-			};
-		}
-
-		let rawTitle = typeof parsed.title === "string" && parsed.title.trim()
-			? parsed.title.replace(/^#+\s*/, "").trim()
-			: "";
-
-		// If AI still exceeded 20 code points, do one targeted condense pass so we
-		// get a complete natural title instead of hard-slicing mid-word.
-		if (rawTitle && countXiaohongshuTitleChars(rawTitle) > XIAOHONGSHU_MAX_TITLE_LENGTH) {
-			try {
-				const condenseSystem = [
-					"你是小红书爆款标题编辑。请将用户提供的标题改写为 1 个严格不超过 18 个字符的小红书标题。",
-					"要求：语义完整自然、有吸引力、严禁把英文词组截断一半（如 Team Leader 可用 TL 或技术负责人）。",
-					"只输出改写后的标题本身，不要引号、编号或任何解释。",
-				].join("\n");
-				const condensed = cleanCondenseTitleOutput(
-					await provider.generateTitleText(condenseSystem, `原标题：${rawTitle}`),
-				);
-				if (condensed && countXiaohongshuTitleChars(condensed) <= XIAOHONGSHU_MAX_TITLE_LENGTH) {
-					rawTitle = condensed;
-				}
-			} catch {
-				// Fall through to word-safe shortenXiaohongshuTitle below.
-			}
-		}
-
-		const title = rawTitle
-			? shortenXiaohongshuTitle(rawTitle, XIAOHONGSHU_MAX_TITLE_LENGTH)
-			: fallback.title;
-		const body = typeof parsed.body === "string" && parsed.body.trim()
-			? trimToCodePoints(stripImagesFromMarkdown(parsed.body.trim()), 900)
-			: fallback.body;
-		const tags = normalizeTags(parsed.tags);
-		const cardMarkdown = typeof parsed.cardMarkdown === "string" && parsed.cardMarkdown.trim()
-			? stripImagesFromMarkdown(parsed.cardMarkdown.trim())
-			: buildFallbackCardMarkdown(title, input.content || "", input.summary);
-
-		return {
-			title,
-			body,
-			tags: tags.length > 0 ? tags : fallback.tags,
-			cardMarkdown,
-			usedAI: true,
-		};
-	} catch (error) {
-		return {
-			...fallback,
-			usedAI: false,
-			fallbackReason: error instanceof Error ? error.message : "AI 服务不可用，已使用默认规则提取",
-		};
-	}
 }
 
 function sniffImageMimeType(bytes: Uint8Array): string | null {
@@ -338,7 +248,7 @@ export async function getXiaohongshuPack(env: Env, articleId: string): Promise<X
 	const raw = await getAppValue(env, packStorageKey(articleId));
 	if (!raw) return null;
 	try {
-		const meta = JSON.parse(raw) as StoredXiaohongshuPackMeta;
+		const meta = JSON.parse(raw) as Partial<StoredXiaohongshuPackMeta>;
 		if (!meta || typeof meta !== "object") return null;
 		return hydratePack({
 			articleId,
@@ -347,9 +257,12 @@ export async function getXiaohongshuPack(env: Env, articleId: string): Promise<X
 			tags: normalizeTags(meta.tags),
 			cardMarkdown: typeof meta.cardMarkdown === "string" ? meta.cardMarkdown : "",
 			themeId: normalizeThemeId(meta.themeId),
-			sourceMode: meta.sourceMode === "ai_md2card" || meta.sourceMode === "article_images" ? meta.sourceMode : "md2card",
-			cardCount: Number.isFinite(meta.cardCount) && meta.cardCount > 0 ? Math.min(MAX_XHS_CARDS, Math.floor(meta.cardCount)) : 0,
-			updatedAt: Number.isFinite(meta.updatedAt) ? meta.updatedAt : Date.now(),
+			fontSize: normalizeFontSize(meta.fontSize),
+			sourceMode: normalizeSourceMode(meta.sourceMode),
+			cardCount: Number.isFinite(meta.cardCount) && (meta.cardCount ?? 0) > 0
+				? Math.min(MAX_XHS_CARDS, Math.floor(meta.cardCount!))
+				: 0,
+			updatedAt: Number.isFinite(meta.updatedAt) ? meta.updatedAt! : Date.now(),
 		});
 	} catch {
 		return null;
@@ -384,9 +297,10 @@ export async function saveXiaohongshuPack(
 		title: shortenXiaohongshuTitle(input.title || "", XIAOHONGSHU_MAX_TITLE_LENGTH),
 		body: trimToCodePoints(input.body || "", 1000),
 		tags: normalizeTags(input.tags),
-		cardMarkdown: stripImagesFromMarkdown(input.cardMarkdown || ""),
+		cardMarkdown: (input.cardMarkdown || "").replace(/\r\n/g, "\n"),
 		themeId: normalizeThemeId(input.themeId),
-		sourceMode: input.sourceMode === "ai_md2card" || input.sourceMode === "article_images" ? input.sourceMode : "md2card",
+		fontSize: normalizeFontSize(input.fontSize),
+		sourceMode: normalizeSourceMode(input.sourceMode),
 		cardCount,
 		updatedAt: Date.now(),
 	};

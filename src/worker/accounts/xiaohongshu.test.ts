@@ -11,8 +11,14 @@ import {
 	createXiaohongshuQrSession,
 	pollXiaohongshuQrSession,
 } from "@/worker/services/xiaohongshu-auth";
-import { setPlatformPublishSettings } from "@/worker/services/platform-settings";
-import { buildFallbackXiaohongshuAdaptation } from "@/worker/services/xiaohongshu-pack";
+import {
+	buildDefaultXiaohongshuMeta,
+	saveXiaohongshuPack,
+} from "@/worker/services/xiaohongshu-pack";
+import {
+	ProxyImageValidationError,
+	validateProxyImageUrl,
+} from "@/worker/services/xiaohongshu-image-proxy";
 
 const SAMPLE_A1 = "19426f9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f850000123456";
 const SAMPLE_COOKIE_STRING = `a1=${SAMPLE_A1}; web_session=040069b3ca26863c3a3104ff24354b1934e0d2`;
@@ -506,27 +512,42 @@ describe("XiaohongshuAccountService & pure HTTP signing", () => {
 		expect(parseXiaohongshuCredential(polled.authToken!).cookies.web_session).toBe("browser-session-123");
 	});
 
-	it("persists custom xiaohongshu aiPrompt in platform publish settings and keeps fallback titles word-safe", async () => {
+	it("preserves images 1:1 in cardMarkdown, persists fontSize, and blocks SSRF targets in image proxy", async () => {
 		const env = makeMockEnv();
-		const saved = await setPlatformPublishSettings(env, {
-			xiaohongshu: {
-				platform: "xiaohongshu",
-				enabled: true,
-				draftOnly: true,
-				useCoverImageAsHeader: false,
-				headerSlot: "",
-				footerSlot: "",
-				aiPrompt: "自定义小红书卡片提示词测试",
-			},
-		});
-		expect(saved.xiaohongshu.aiPrompt).toBe("自定义小红书卡片提示词测试");
-		expect(saved.xiaohongshu.defaultAiPrompt).toContain("cardMarkdown");
+		const articleMd = "## 第一章\n\n![系统架构图](https://cdn.example.com/arch.png)\n\n正文内容。";
 
-		const fallback = buildFallbackXiaohongshuAdaptation({
+		const defaults = buildDefaultXiaohongshuMeta({
 			title: "为什么技术极强的前端，往往当不好前端 Team Leader？",
-			content: "## 第一章\n\n![ChatGPT Image 2026.png](https://example.com/a.png)\n\n正文内容。",
+			content: articleMd,
 		});
-		expect(fallback.title).not.toMatch(/前端\s*T$/);
-		expect(fallback.cardMarkdown).not.toContain("ChatGPT Image");
+		expect(defaults.title).not.toMatch(/前端\s*T$/);
+		expect(defaults.cardMarkdown).toContain("![系统架构图](https://cdn.example.com/arch.png)");
+		expect(defaults.body).not.toContain("https://cdn.example.com/arch.png");
+
+		const saved = await saveXiaohongshuPack(env, "art-book-1", {
+			title: "技术管理读书笔记",
+			body: "正文配文",
+			tags: ["技术管理"],
+			cardMarkdown: articleMd,
+			themeId: "fresh-notes",
+			fontSize: "lg",
+			sourceMode: "md2card",
+		});
+		expect(saved.cardMarkdown).toContain("![系统架构图](https://cdn.example.com/arch.png)");
+		expect(saved.fontSize).toBe("lg");
+		expect(saved.sourceMode).toBe("md2card");
+
+		expect(validateProxyImageUrl("https://cdn.jsdelivr.net/gh/user/repo/a.png").hostname).toBe("cdn.jsdelivr.net");
+		for (const blocked of [
+			"http://localhost:18473/api/health",
+			"http://127.0.0.1/test.png",
+			"http://192.168.1.232/a.png",
+			"http://10.0.0.1/a.png",
+			"http://169.254.169.254/latest/meta-data/",
+			"http://xhs-browser:18474/healthz",
+			"file:///etc/passwd",
+		]) {
+			expect(() => validateProxyImageUrl(blocked)).toThrow(ProxyImageValidationError);
+		}
 	});
 });

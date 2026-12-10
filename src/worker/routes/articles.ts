@@ -27,13 +27,16 @@ import { pickFirstLine } from "@/worker/utils/text";
 import { normalizeMarkdownImageSyntax } from "@/shared/markdown-normalize";
 import { getPromptTemplate } from "@/worker/services/prompts";
 import {
-	adaptArticleForXiaohongshu,
 	deleteXiaohongshuPack,
 	getXiaohongshuCardImageBytes,
 	getXiaohongshuPack,
 	saveXiaohongshuPack,
 	type SaveXiaohongshuPackInput,
 } from "@/worker/services/xiaohongshu-pack";
+import {
+	ProxyImageValidationError,
+	fetchProxiedCardImage,
+} from "@/worker/services/xiaohongshu-image-proxy";
 
 import titleUserPromptTplRaw from "@/worker/prompts/generate-title-user-prompt.txt?raw";
 
@@ -245,42 +248,24 @@ app.post("/generate-cover", async (c) => {
 	return c.json({ coverImage });
 });
 
-// Generate Xiaohongshu title/body/tags/cardMarkdown via existing AI (with deterministic fallback)
-app.post("/xiaohongshu-adapt", async (c) => {
-	const payload = (await c.req.json().catch(() => null)) as {
-		articleId?: string;
-		title?: string;
-		content?: string;
-		summary?: string | null;
-		tags?: string[] | null;
-	} | null;
-
-	let title = payload?.title ?? "";
-	let content = payload?.content ?? "";
-	let summary = payload?.summary ?? null;
-	let tags = payload?.tags ?? null;
-
-	if ((!title.trim() || !content.trim()) && payload?.articleId?.trim()) {
-		const loaded = await getArticle(c.env.DB, payload.articleId.trim());
-		if (loaded) {
-			title = title.trim() ? title : loaded.title;
-			content = content.trim() ? content : loaded.content;
-			summary = summary ?? loaded.summary ?? null;
-			tags = tags ?? loaded.tags ?? null;
-		}
+// Same-origin CORS-safe image proxy for 1:1 Xiaohongshu 3:4 book card preview & JPEG export
+app.get("/xiaohongshu-image-proxy", async (c) => {
+	const targetUrl = c.req.query("url") ?? "";
+	try {
+		const image = await fetchProxiedCardImage(targetUrl);
+		return new Response(new Uint8Array(image.bytes), {
+			status: 200,
+			headers: {
+				"Content-Type": image.mimeType,
+				"Cache-Control": "public, max-age=3600",
+				"X-Content-Type-Options": "nosniff",
+			},
+		});
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "Failed to load proxied image";
+		const status = error instanceof ProxyImageValidationError ? 400 : 502;
+		return c.json({ message }, status);
 	}
-
-	if (!title.trim() && !content.trim()) {
-		return c.json({ message: "title or content is required" }, 400);
-	}
-
-	const adapted = await adaptArticleForXiaohongshu(c.env, {
-		title,
-		content,
-		summary,
-		tags,
-	});
-	return c.json(adapted);
 });
 
 // Get single article

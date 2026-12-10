@@ -64,7 +64,6 @@ export function createDefaultPlatformPublishSetting(
 		useCoverImageAsHeader: false,
 		headerSlot: "",
 		footerSlot: "",
-		...(platform === "xiaohongshu" ? { aiPrompt: "" } : {}),
 	};
 }
 
@@ -99,8 +98,6 @@ export function normalizePlatformPublishSettings(input?: unknown): PlatformPubli
 			useCoverImageAsHeader: normalizeBoolean(current.useCoverImageAsHeader, false),
 			headerSlot: normalizeString(current.headerSlot),
 			footerSlot: normalizeString(current.footerSlot),
-			...(platform === "xiaohongshu" ? { aiPrompt: normalizeString(current.aiPrompt) } : {}),
-			...(typeof current.defaultAiPrompt === "string" ? { defaultAiPrompt: current.defaultAiPrompt } : {}),
 		};
 	}
 

@@ -1,4 +1,5 @@
-import type { CardOutputFormat, CardTheme, ContentBlock } from "./types";
+import { computeImageBoxSize, normalizeImageUrl } from "./images";
+import type { CardOutputFormat, CardTheme, ContentBlock, ImageDimensionsMap } from "./types";
 
 export interface EstimationConfig {
 	containerWidth: number;
@@ -9,31 +10,37 @@ export interface EstimationConfig {
 	headingScale: number;
 	codeLineHeight: number;
 	blockSpacing: number;
+	maxImageHeight: number;
+	imageDimensions?: ImageDimensionsMap;
 }
 
 export function createEstimationConfig(
 	theme: CardTheme,
 	format: CardOutputFormat,
+	imageDimensions?: ImageDimensionsMap,
 ): EstimationConfig {
-	// Subtract outer padding, card padding, and 2px border on both sides.
-	const containerWidth = format.width - theme.layout.padding * 2 - theme.layout.cardPadding * 2 - 4;
+	const containerWidth = Math.max(320, format.width - theme.layout.paddingX * 2);
 	return {
 		containerWidth,
 		fontSize: theme.typography.bodySize,
 		codeFontSize: theme.typography.codeSize,
 		lineHeight: theme.typography.lineHeight,
-		// Balanced CJK/English line-wrapping width factor at 38px body size (~27 chars/line).
 		avgCharWidth: theme.typography.bodySize * 1.03,
 		headingScale: theme.typography.contentTitleSize / theme.typography.bodySize,
 		codeLineHeight: 1.54,
 		blockSpacing: theme.layout.blockSpacing,
+		maxImageHeight: theme.layout.maxImageHeight,
+		imageDimensions,
 	};
 }
 
 export function visualCharLength(text: string): number {
 	const inlineCodeSpans = (text.match(/`[^`]+`/g) ?? []).length;
 	const hasBold = /\*\*[^*]+\*\*/.test(text);
-	const stripped = text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+	const stripped = text
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/~~([^~]+)~~/g, "$1")
+		.replace(/`([^`]+)`/g, "$1");
 
 	let units = 0;
 	for (const ch of stripped) {
@@ -42,7 +49,7 @@ export function visualCharLength(text: string): number {
 	}
 
 	if (hasBold) units *= 1.04;
-	units += inlineCodeSpans * 1.3;
+	units += inlineCodeSpans * 1.25;
 	return units;
 }
 
@@ -75,27 +82,35 @@ export function estimateBlockHeight(block: ContentBlock, config: EstimationConfi
 		headingScale,
 		codeLineHeight,
 		blockSpacing,
+		maxImageHeight,
+		imageDimensions,
 	} = config;
 
 	let height = 0;
 	switch (block.kind) {
 		case "heading": {
-			const headingSize = fontSize * headingScale * (block.level === 3 ? 0.88 : 1);
-			const headingWidth = Math.max(120, containerWidth - 24);
+			const levelFactor = block.level === 4 ? 0.8 : block.level === 3 ? 0.88 : 1;
+			const headingSize = fontSize * headingScale * levelFactor;
+			const headingWidth = Math.max(120, containerWidth - 20);
 			const charsPerLine = Math.max(1, Math.floor(headingWidth / (headingSize * 1.03)));
 			const lines = Math.max(1, Math.ceil(visualCharLength(block.content) / charsPerLine));
-			height = lines * headingSize * 1.4 + 8;
+			const topMargin = block.level === 2 ? 14 : 8;
+			height = topMargin + lines * headingSize * 1.42 + 6;
 			break;
 		}
 		case "paragraph": {
+			const rawLines = block.content.split("\n");
 			const charsPerLine = Math.max(1, Math.floor(containerWidth / avgCharWidth));
-			const lines = Math.max(1, Math.ceil(visualCharLength(block.content) / charsPerLine));
+			let lines = 0;
+			for (const line of rawLines) {
+				lines += Math.max(1, Math.ceil(visualCharLength(line) / charsPerLine));
+			}
 			height = lines * fontSize * lineHeight;
 			break;
 		}
 		case "list": {
 			const items = block.items ?? block.content.split("\n");
-			const listWidth = Math.max(120, containerWidth - 58);
+			const listWidth = Math.max(120, containerWidth - 54);
 			const charsPerLine = Math.max(1, Math.floor(listWidth / avgCharWidth));
 			let totalLines = 0;
 			for (const item of items) {
@@ -107,21 +122,26 @@ export function estimateBlockHeight(block: ContentBlock, config: EstimationConfi
 		case "code": {
 			const codeWidth = Math.max(160, containerWidth - 52);
 			const visualLines = estimateCodeVisualLines(block.content, codeWidth, codeFontSize);
-			height = visualLines * codeFontSize * codeLineHeight + 48;
+			const langHeader = block.lang?.trim() ? 30 : 0;
+			height = visualLines * codeFontSize * codeLineHeight + 48 + langHeader;
 			break;
 		}
 		case "blockquote": {
-			const quoteWidth = Math.max(120, containerWidth - 62);
+			const quoteWidth = Math.max(120, containerWidth - 60);
 			const quoteFontSize = fontSize * 0.94;
 			const charsPerLine = Math.max(1, Math.floor(quoteWidth / (quoteFontSize * 1.03)));
-			const lines = Math.max(1, Math.ceil(visualCharLength(block.content) / charsPerLine));
+			const rawLines = block.content.split("\n");
+			let lines = 0;
+			for (const line of rawLines) {
+				lines += Math.max(1, Math.ceil(visualCharLength(line) / charsPerLine));
+			}
 			height = lines * quoteFontSize * lineHeight + 44;
 			break;
 		}
 		case "table": {
 			const colCount = Math.max(1, block.headers?.length ?? block.rows?.[0]?.length ?? 1);
 			const cellWidth = Math.max(80, (containerWidth / colCount) - 24);
-			const tableFontSize = fontSize * 0.80;
+			const tableFontSize = fontSize * 0.8;
 			const charsPerCellLine = Math.max(4, Math.floor(cellWidth / (tableFontSize * 1.03)));
 			let totalHeight = 0;
 			if (block.headers?.length) {
@@ -129,20 +149,36 @@ export function estimateBlockHeight(block: ContentBlock, config: EstimationConfi
 					1,
 					...block.headers.map((h) => Math.ceil(visualCharLength(h) / charsPerCellLine)),
 				);
-				totalHeight += maxHeaderLines * tableFontSize * 1.48 + 24;
+				totalHeight += maxHeaderLines * tableFontSize * 1.48 + 26;
 			}
 			for (const row of block.rows ?? []) {
 				const maxRowLines = Math.max(
 					1,
 					...row.map((cell) => Math.ceil(visualCharLength(cell) / charsPerCellLine)),
 				);
-				totalHeight += maxRowLines * tableFontSize * 1.48 + 20;
+				totalHeight += maxRowLines * tableFontSize * 1.48 + 22;
 			}
-			height = Math.max(tableFontSize * 3, totalHeight) + 10;
+			height = Math.max(tableFontSize * 3, totalHeight) + 12;
+			break;
+		}
+		case "image": {
+			const key = normalizeImageUrl(block.src ?? "");
+			const dim = key ? imageDimensions?.[key] : undefined;
+			if (dim?.failed) {
+				height = 112;
+			} else if (dim && dim.width > 0 && dim.height > 0) {
+				const box = computeImageBoxSize(dim.width, dim.height, containerWidth, maxImageHeight);
+				const captionHeight = block.caption?.trim() ? 46 : 0;
+				height = box.height + 18 + captionHeight;
+			} else {
+				const fallbackBox = computeImageBoxSize(16, 9, containerWidth, maxImageHeight);
+				const captionHeight = block.caption?.trim() ? 46 : 0;
+				height = fallbackBox.height + 18 + captionHeight;
+			}
 			break;
 		}
 		case "thematic-break": {
-			height = 24;
+			height = 38;
 			break;
 		}
 		default:

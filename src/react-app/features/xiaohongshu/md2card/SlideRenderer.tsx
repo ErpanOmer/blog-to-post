@@ -1,29 +1,31 @@
 import type { CSSProperties, ReactNode } from "react";
 import { visualCharLength } from "./estimator";
+import { computeImageBoxSize, normalizeImageUrl, resolveCardImageSrc } from "./images";
 import {
 	XIAOHONGSHU_CARD_FORMAT,
 	type CardSlide,
 	type CardTheme,
 	type ContentBlock,
+	type ImageDimensionsMap,
 } from "./types";
 
 interface SlideRendererProps {
 	slide: CardSlide;
 	theme: CardTheme;
-	footerLabel?: string;
+	imageDimensions?: ImageDimensionsMap;
 }
 
 function computeCoverTitleFontSize(title: string, baseSize: number): number {
 	const units = visualCharLength(title);
-	if (units <= 12) return Math.round(baseSize * 1.15); // ~110px -> 1-2 bold lines
-	if (units <= 17) return Math.round(baseSize * 1.02); // ~98px -> 2 lines
-	if (units <= 22) return Math.round(baseSize * 0.92); // ~88px -> 2-3 lines
-	return Math.round(baseSize * 0.79); // ~76px -> <=3 lines
+	if (units <= 12) return Math.round(baseSize * 1.12);
+	if (units <= 17) return Math.round(baseSize * 1.0);
+	if (units <= 22) return Math.round(baseSize * 0.9);
+	return Math.round(baseSize * 0.78);
 }
 
 function renderInlineMarkdown(text: string, theme: CardTheme): ReactNode[] {
 	const parts: ReactNode[] = [];
-	const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+	const regex = /(\*\*[^*]+\*\*|~~[^~]+~~|`[^`]+`|\*[^*]+\*)/g;
 	let lastIndex = 0;
 	let match: RegExpExecArray | null;
 	let key = 0;
@@ -39,6 +41,12 @@ function renderInlineMarkdown(text: string, theme: CardTheme): ReactNode[] {
 					{token.slice(2, -2)}
 				</strong>,
 			);
+		} else if (token.startsWith("~~") && token.endsWith("~~")) {
+			parts.push(
+				<del key={key++} style={{ color: theme.colors.mutedColor, textDecoration: "line-through" }}>
+					{token.slice(2, -2)}
+				</del>,
+			);
 		} else if (token.startsWith("`") && token.endsWith("`")) {
 			parts.push(
 				<code
@@ -46,10 +54,11 @@ function renderInlineMarkdown(text: string, theme: CardTheme): ReactNode[] {
 					style={{
 						backgroundColor: theme.colors.codeBackground,
 						color: theme.colors.codeForeground,
+						border: `1px solid ${theme.colors.codeBorder}`,
 						fontFamily: theme.typography.codeFontFamily,
-						fontSize: `${Math.round(theme.typography.bodySize * 0.84)}px`,
-						padding: "3px 10px",
-						borderRadius: "8px",
+						fontSize: `${Math.round(theme.typography.bodySize * 0.82)}px`,
+						padding: "2px 9px",
+						borderRadius: "6px",
 					}}
 				>
 					{token.slice(1, -1)}
@@ -72,41 +81,50 @@ function renderInlineMarkdown(text: string, theme: CardTheme): ReactNode[] {
 	return parts.length > 0 ? parts : [text];
 }
 
-function renderBlock(block: ContentBlock, index: number, theme: CardTheme): ReactNode {
-	const { colors, typography } = theme;
-	const marginBottom = `${theme.layout.blockSpacing}px`;
+function renderBlock(
+	block: ContentBlock,
+	index: number,
+	theme: CardTheme,
+	contentWidth: number,
+	imageDimensions?: ImageDimensionsMap,
+): ReactNode {
+	const { colors, typography, layout } = theme;
+	const marginBottom = `${layout.blockSpacing}px`;
 
 	switch (block.kind) {
 		case "heading": {
-			const headingSize = block.level === 2
-				? typography.contentTitleSize
-				: Math.round(typography.contentTitleSize * 0.88);
+			const isH2 = block.level === 2;
+			const levelFactor = block.level === 4 ? 0.8 : block.level === 3 ? 0.88 : 1;
+			const headingSize = Math.round(typography.contentTitleSize * levelFactor);
 			return (
 				<h2
 					key={index}
 					style={{
-						margin: `0 0 ${marginBottom} 0`,
+						margin: `${index === 0 ? 0 : isH2 ? 14 : 8}px 0 ${marginBottom} 0`,
 						color: colors.titleColor,
 						fontFamily: typography.titleFontFamily,
 						fontSize: `${headingSize}px`,
 						fontWeight: 700,
-						lineHeight: 1.38,
+						lineHeight: 1.4,
+						letterSpacing: "0.01em",
 						display: "flex",
 						alignItems: "flex-start",
-						gap: "14px",
+						gap: isH2 ? "14px" : "0px",
 					}}
 				>
-					<span
-						style={{
-							display: "inline-block",
-							width: "8px",
-							minWidth: "8px",
-							height: `${Math.round(headingSize * 0.88)}px`,
-							marginTop: "9px",
-							borderRadius: "999px",
-							backgroundColor: colors.accentColor,
-						}}
-					/>
+					{isH2 ? (
+						<span
+							style={{
+								display: "inline-block",
+								width: "6px",
+								minWidth: "6px",
+								height: `${Math.round(headingSize * 0.86)}px`,
+								marginTop: "9px",
+								borderRadius: "999px",
+								backgroundColor: colors.accentColor,
+							}}
+						/>
+					) : null}
 					<span>{block.content}</span>
 				</h2>
 			);
@@ -122,12 +140,86 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 						fontFamily: typography.bodyFontFamily,
 						fontSize: `${typography.bodySize}px`,
 						lineHeight: typography.lineHeight,
+						textAlign: "justify",
+						textJustify: "inter-character",
 						wordBreak: "break-word",
+						whiteSpace: "pre-line",
 					}}
 				>
 					{renderInlineMarkdown(block.content, theme)}
 				</p>
 			);
+
+		case "image": {
+			const normalizedSrc = normalizeImageUrl(block.src ?? "");
+			const proxiedSrc = resolveCardImageSrc(normalizedSrc);
+			const dim = normalizedSrc ? imageDimensions?.[normalizedSrc] : undefined;
+			const box = dim && dim.width > 0 && dim.height > 0
+				? computeImageBoxSize(dim.width, dim.height, contentWidth, layout.maxImageHeight)
+				: null;
+
+			return (
+				<figure
+					key={index}
+					style={{
+						margin: `0 0 ${marginBottom} 0`,
+						padding: "8px 0",
+						display: "flex",
+						flexDirection: "column",
+						alignItems: "center",
+					}}
+				>
+					{dim?.failed || !proxiedSrc ? (
+						<div
+							style={{
+								width: "100%",
+								height: "96px",
+								borderRadius: "10px",
+								border: `1.5px dashed ${colors.imageBorder}`,
+								backgroundColor: colors.imageBackground,
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "center",
+								color: colors.mutedColor,
+								fontSize: "24px",
+							}}
+						>
+							图片加载失败
+						</div>
+					) : (
+						<img
+							src={proxiedSrc}
+							alt={block.alt || ""}
+							style={{
+								display: "block",
+								width: box ? `${box.width}px` : "auto",
+								height: box ? `${box.height}px` : "auto",
+								maxWidth: "100%",
+								maxHeight: `${layout.maxImageHeight}px`,
+								objectFit: "contain",
+								borderRadius: "10px",
+								border: `1px solid ${colors.imageBorder}`,
+								backgroundColor: colors.imageBackground,
+							}}
+						/>
+					)}
+					{block.caption ? (
+						<figcaption
+							style={{
+								marginTop: "12px",
+								fontSize: "24px",
+								lineHeight: 1.4,
+								color: colors.mutedColor,
+								textAlign: "center",
+								maxWidth: "92%",
+							}}
+						>
+							{block.caption}
+						</figcaption>
+					) : null}
+				</figure>
+			);
+		}
 
 		case "list": {
 			const items = block.items ?? block.content.split("\n");
@@ -148,7 +240,7 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 							style={{
 								display: "flex",
 								alignItems: "flex-start",
-								gap: "16px",
+								gap: "14px",
 								color: colors.bodyColor,
 								fontFamily: typography.bodyFontFamily,
 								fontSize: `${typography.bodySize}px`,
@@ -158,14 +250,14 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 							<span
 								style={{
 									color: colors.accentColor,
-									fontWeight: 700,
+									fontWeight: 600,
 									flexShrink: 0,
-									minWidth: block.ordered ? "40px" : "22px",
+									minWidth: block.ordered ? "38px" : "20px",
 								}}
 							>
 								{block.ordered ? `${startNumber + itemIdx}.` : "•"}
 							</span>
-							<span style={{ flex: 1, wordBreak: "break-word" }}>
+							<span style={{ flex: 1, wordBreak: "break-word", textAlign: "justify" }}>
 								{renderInlineMarkdown(item, theme)}
 							</span>
 						</div>
@@ -181,14 +273,15 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 					style={{
 						margin: `0 0 ${marginBottom} 0`,
 						padding: "20px 26px",
-						borderLeft: `6px solid ${colors.blockquoteBorder}`,
+						borderLeft: `4px solid ${colors.blockquoteBorder}`,
 						backgroundColor: colors.blockquoteBackground,
-						borderRadius: "0 14px 14px 0",
-						color: colors.subtitleColor,
-						fontFamily: typography.bodyFontFamily,
+						borderRadius: "0 10px 10px 0",
+						color: colors.blockquoteText,
+						fontFamily: typography.titleFontFamily,
 						fontSize: `${Math.round(typography.bodySize * 0.94)}px`,
 						lineHeight: typography.lineHeight,
 						wordBreak: "break-word",
+						whiteSpace: "pre-line",
 					}}
 				>
 					{renderInlineMarkdown(block.content, theme)}
@@ -197,24 +290,45 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 
 		case "code":
 			return (
-				<pre
+				<div
 					key={index}
 					style={{
 						margin: `0 0 ${marginBottom} 0`,
-						padding: "22px 26px",
 						backgroundColor: colors.codeBackground,
-						color: colors.codeForeground,
-						borderRadius: "16px",
-						fontFamily: typography.codeFontFamily,
-						fontSize: `${typography.codeSize}px`,
-						lineHeight: 1.52,
-						whiteSpace: "pre-wrap",
-						wordBreak: "break-all",
+						border: `1px solid ${colors.codeBorder}`,
+						borderRadius: "12px",
 						overflow: "hidden",
 					}}
 				>
-					<code>{block.content}</code>
-				</pre>
+					{block.lang?.trim() ? (
+						<div
+							style={{
+								padding: "8px 20px 0 20px",
+								fontSize: "20px",
+								fontFamily: typography.codeFontFamily,
+								color: colors.mutedColor,
+								textTransform: "lowercase",
+							}}
+						>
+							{block.lang.trim()}
+						</div>
+					) : null}
+					<pre
+						style={{
+							margin: 0,
+							padding: block.lang?.trim() ? "10px 24px 22px 24px" : "22px 24px",
+							color: colors.codeForeground,
+							fontFamily: typography.codeFontFamily,
+							fontSize: `${typography.codeSize}px`,
+							lineHeight: 1.54,
+							whiteSpace: "pre-wrap",
+							wordBreak: "break-all",
+							overflow: "hidden",
+						}}
+					>
+						<code>{block.content}</code>
+					</pre>
+				</div>
 			);
 
 		case "table": {
@@ -228,8 +342,10 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 						borderCollapse: "collapse",
 						margin: `0 0 ${marginBottom} 0`,
 						fontFamily: typography.bodyFontFamily,
-						fontSize: `${Math.round(typography.bodySize * 0.80)}px`,
+						fontSize: `${Math.round(typography.bodySize * 0.8)}px`,
 						color: colors.bodyColor,
+						borderTop: `2px solid ${colors.titleColor}`,
+						borderBottom: `2px solid ${colors.titleColor}`,
 					}}
 				>
 					{headers.length > 0 && (
@@ -241,7 +357,7 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 										style={{
 											textAlign: "left",
 											padding: "12px 14px",
-											borderBottom: `2px solid ${colors.accentColor}`,
+											borderBottom: `1.5px solid ${colors.hairlineColor}`,
 											color: colors.titleColor,
 											fontWeight: 700,
 										}}
@@ -259,8 +375,8 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 									<td
 										key={cIdx}
 										style={{
-											padding: "10px 14px",
-											borderBottom: `1px solid ${colors.cardBorder}`,
+											padding: "11px 14px",
+											borderBottom: rIdx < rows.length - 1 ? `1px solid ${colors.hairlineColor}` : "none",
 										}}
 									>
 										{cell}
@@ -275,14 +391,24 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 
 		case "thematic-break":
 			return (
-				<hr
+				<div
 					key={index}
 					style={{
-						border: "none",
-						borderTop: `1.5px solid ${colors.cardBorder}`,
 						margin: `4px 0 ${marginBottom} 0`,
+						height: "34px",
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "center",
+						gap: "24px",
+						color: colors.mutedColor,
+						fontSize: "24px",
+						letterSpacing: "0.3em",
 					}}
-				/>
+				>
+					<span>·</span>
+					<span>·</span>
+					<span>·</span>
+				</div>
 			);
 
 		default:
@@ -290,35 +416,15 @@ function renderBlock(block: ContentBlock, index: number, theme: CardTheme): Reac
 	}
 }
 
-function applyDensityScale(theme: CardTheme, scale = 1): CardTheme {
-	if (!scale || scale >= 0.995) return theme;
-	const clamped = Math.max(0.84, Math.min(1, scale));
-	return {
-		...theme,
-		typography: {
-			...theme.typography,
-			contentTitleSize: Math.round(theme.typography.contentTitleSize * clamped),
-			bodySize: Math.round(theme.typography.bodySize * clamped),
-			codeSize: Math.round(theme.typography.codeSize * clamped),
-			lineHeight: Number(Math.max(1.54, theme.typography.lineHeight * (0.94 + 0.06 * clamped)).toFixed(2)),
-		},
-		layout: {
-			...theme.layout,
-			blockSpacing: Math.max(14, Math.round(theme.layout.blockSpacing * clamped)),
-		},
-	};
-}
-
-export function SlideRenderer({ slide, theme, footerLabel = "" }: SlideRendererProps) {
+export function SlideRenderer({ slide, theme, imageDimensions }: SlideRendererProps) {
 	const { colors, typography, layout } = theme;
-	const background = slide.type === "cover" ? colors.coverBackground : colors.contentBackground;
-	const normalizedFooterLabel = footerLabel.trim();
+	const contentWidth = XIAOHONGSHU_CARD_FORMAT.width - layout.paddingX * 2;
 
 	const frameStyle: CSSProperties = {
 		width: `${XIAOHONGSHU_CARD_FORMAT.width}px`,
 		height: `${XIAOHONGSHU_CARD_FORMAT.height}px`,
-		background,
-		padding: `${layout.padding}px`,
+		background: slide.type === "cover" ? colors.coverBackground : colors.pageBackground,
+		padding: `${layout.paddingTop}px ${layout.paddingX}px ${layout.paddingBottom}px ${layout.paddingX}px`,
 		boxSizing: "border-box",
 		display: "flex",
 		flexDirection: "column",
@@ -332,103 +438,67 @@ export function SlideRenderer({ slide, theme, footerLabel = "" }: SlideRendererP
 		const coverFontSize = computeCoverTitleFontSize(slide.title, typography.coverTitleSize);
 		return (
 			<div style={frameStyle}>
+				{/* Delicate left book-spine accent rule */}
 				<div
 					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						height: `${layout.headerHeight}px`,
+						position: "absolute",
+						left: 0,
+						top: 0,
+						bottom: 0,
+						width: "12px",
+						backgroundColor: colors.accentColor,
+						opacity: 0.22,
 					}}
-				>
-					<span
-						style={{
-							display: "inline-flex",
-							alignItems: "center",
-							gap: "12px",
-							fontSize: "24px",
-							fontWeight: 600,
-							color: colors.subtitleColor,
-							letterSpacing: "0.06em",
-						}}
-					>
-						<span
-							style={{
-								width: "12px",
-								height: "12px",
-								borderRadius: "999px",
-								backgroundColor: colors.accentColor,
-							}}
-						/>
-						精选笔记
-					</span>
-					<span
-						style={{
-							fontSize: "22px",
-							fontWeight: 600,
-							color: colors.footerForeground,
-							backgroundColor: colors.footerBackground,
-							padding: "6px 18px",
-							borderRadius: "999px",
-						}}
-					>
-						{slide.pageNumber} / {slide.totalPages}
-					</span>
-				</div>
+				/>
+				{/* Inner editorial book-cover hairline frame */}
+				<div
+					style={{
+						position: "absolute",
+						inset: "44px",
+						border: `1.5px solid ${colors.hairlineColor}`,
+						borderRadius: "6px",
+						pointerEvents: "none",
+					}}
+				/>
 
-				{/* Centered, framed Title-Only Hero Cover (<= 20 chars, <= 3 lines) */}
+				{/* Top minimal cover spacing */}
+				<div style={{ height: `${layout.headerHeight}px` }} />
+
+				{/* Centered book title */}
 				<div
 					style={{
 						flex: 1,
-						margin: "18px 0",
-						backgroundColor: colors.cardBackground,
-						border: `2px solid ${colors.cardBorder}`,
-						borderRadius: `${layout.cardBorderRadius}px`,
-						padding: "96px 84px",
 						display: "flex",
 						flexDirection: "column",
 						justifyContent: "center",
 						alignItems: "center",
 						textAlign: "center",
-						position: "relative",
-						boxSizing: "border-box",
+						padding: "0 48px",
 					}}
 				>
-					{/* Subtle inner editorial hairline frame */}
-					<div
-						style={{
-							position: "absolute",
-							inset: "24px",
-							border: `1.5px solid ${colors.cardBorder}`,
-							borderRadius: `${Math.max(10, layout.cardBorderRadius - 8)}px`,
-							pointerEvents: "none",
-							opacity: 0.75,
-						}}
-					/>
-
-					{/* Top centered accent ornament */}
 					<div
 						style={{
 							display: "flex",
 							alignItems: "center",
-							gap: "16px",
-							marginBottom: "56px",
+							gap: "18px",
+							marginBottom: "64px",
 						}}
 					>
-						<span style={{ width: "52px", height: "4px", borderRadius: "999px", backgroundColor: colors.accentColor, opacity: 0.45 }} />
-						<span style={{ width: "16px", height: "16px", borderRadius: "4px", transform: "rotate(45deg)", backgroundColor: colors.accentColor }} />
-						<span style={{ width: "52px", height: "4px", borderRadius: "999px", backgroundColor: colors.accentColor, opacity: 0.45 }} />
+						<span style={{ width: "64px", height: "2px", backgroundColor: colors.accentColor, opacity: 0.45 }} />
+						<span style={{ width: "12px", height: "12px", borderRadius: "2px", transform: "rotate(45deg)", backgroundColor: colors.accentColor }} />
+						<span style={{ width: "64px", height: "2px", backgroundColor: colors.accentColor, opacity: 0.45 }} />
 					</div>
 
 					<h1
 						style={{
 							margin: 0,
-							maxWidth: "960px",
+							maxWidth: "940px",
 							color: colors.titleColor,
 							fontFamily: typography.titleFontFamily,
 							fontSize: `${coverFontSize}px`,
-							fontWeight: 800,
-							lineHeight: 1.38,
-							letterSpacing: "0.02em",
+							fontWeight: 700,
+							lineHeight: 1.4,
+							letterSpacing: "0.03em",
 							wordBreak: "break-word",
 							textWrap: "balance",
 						}}
@@ -436,126 +506,144 @@ export function SlideRenderer({ slide, theme, footerLabel = "" }: SlideRendererP
 						{slide.title}
 					</h1>
 
-					{/* Bottom centered accent bar */}
 					<div
 						style={{
-							width: "120px",
-							height: "10px",
+							width: "96px",
+							height: "5px",
 							borderRadius: "999px",
 							backgroundColor: colors.accentColor,
-							marginTop: "60px",
+							marginTop: "68px",
+							opacity: 0.85,
 						}}
 					/>
 				</div>
 
+				{/* Quiet book-cover page footer */}
 				<div
 					style={{
 						display: "flex",
 						alignItems: "center",
-						justifyContent: normalizedFooterLabel ? "space-between" : "flex-end",
+						justifyContent: "space-between",
 						height: `${layout.footerHeight}px`,
-						padding: "0 24px",
-						borderRadius: "14px",
-						backgroundColor: colors.footerBackground,
-						color: colors.footerForeground,
-						fontSize: "22px",
-						fontWeight: 500,
+						padding: "0 20px",
+						color: colors.mutedColor,
+						fontSize: "23px",
+						fontVariantNumeric: "tabular-nums",
 					}}
 				>
-					{normalizedFooterLabel ? <span>{normalizedFooterLabel}</span> : null}
-					<span>左滑阅读正文 →</span>
+					<span>共 {slide.totalPages} 页</span>
+					<span>
+						{slide.pageNumber} / {slide.totalPages}
+					</span>
 				</div>
 			</div>
 		);
 	}
 
-	const contentTheme = applyDensityScale(theme, slide.densityScale);
+	const showBookTitle = Boolean(slide.bookTitle && slide.bookTitle !== slide.title);
 
 	return (
 		<div style={frameStyle}>
-			<div
+			{/* WeRead-style running chapter header */}
+			<header
 				style={{
 					display: "flex",
 					alignItems: "center",
 					justifyContent: "space-between",
+					gap: "24px",
 					height: `${layout.headerHeight}px`,
-					gap: "20px",
+					paddingBottom: "12px",
+					borderBottom: `1px solid ${colors.hairlineColor}`,
+					flexShrink: 0,
 				}}
 			>
 				<span
 					style={{
-						fontSize: "26px",
-						fontWeight: 700,
-						color: colors.titleColor,
+						fontSize: "24px",
+						fontWeight: 500,
+						fontFamily: typography.titleFontFamily,
+						color: colors.mutedColor,
+						letterSpacing: "0.02em",
 						whiteSpace: "nowrap",
 						overflow: "hidden",
 						textOverflow: "ellipsis",
+						minWidth: 0,
+						flex: 1,
 					}}
 				>
 					{slide.title}
 				</span>
-				<span
-					style={{
-						fontSize: "22px",
-						fontWeight: 600,
-						color: colors.footerForeground,
-						backgroundColor: colors.footerBackground,
-						padding: "6px 18px",
-						borderRadius: "999px",
-						flexShrink: 0,
-					}}
-				>
-					{slide.pageNumber} / {slide.totalPages}
-				</span>
-			</div>
+				{showBookTitle ? (
+					<span
+						style={{
+							fontSize: "21px",
+							color: colors.mutedColor,
+							opacity: 0.72,
+							whiteSpace: "nowrap",
+							overflow: "hidden",
+							textOverflow: "ellipsis",
+							maxWidth: "36%",
+							flexShrink: 0,
+						}}
+					>
+						{slide.bookTitle}
+					</span>
+				) : null}
+			</header>
 
-			<div
+			{/* Main continuous book body */}
+			<main
 				style={{
 					flex: 1,
-					margin: "14px 0",
-					backgroundColor: colors.cardBackground,
-					border: `2px solid ${colors.cardBorder}`,
-					borderRadius: `${layout.cardBorderRadius}px`,
-					padding: `${layout.cardPadding}px`,
+					padding: "24px 0 20px 0",
 					overflow: "hidden",
-					display: "flex",
-					flexDirection: "column",
 				}}
 			>
-				<div
-					style={{
-						width: "64px",
-						height: `${layout.accentBarHeight}px`,
-						borderRadius: "999px",
-						backgroundColor: colors.accentColor,
-						marginBottom: "20px",
-						flexShrink: 0,
-					}}
-				/>
-				<div style={{ flex: 1, overflow: "hidden" }}>
-					{slide.blocks.map((block, idx) => renderBlock(block, idx, contentTheme))}
-				</div>
-			</div>
+				{slide.blocks.map((block, idx) => renderBlock(block, idx, theme, contentWidth, imageDimensions))}
+			</main>
 
-			<div
+			{/* WeRead-style running page-number & reading-progress footer */}
+			<footer
 				style={{
 					display: "flex",
 					alignItems: "center",
-					justifyContent: normalizedFooterLabel ? "space-between" : "flex-end",
+					justifyContent: "space-between",
 					height: `${layout.footerHeight}px`,
-					padding: "0 24px",
-					borderRadius: "14px",
-					backgroundColor: colors.footerBackground,
-					color: colors.footerForeground,
-					fontSize: "22px",
-					fontWeight: 500,
+					paddingTop: "12px",
+					borderTop: `1px solid ${colors.hairlineColor}`,
+					color: colors.mutedColor,
+					fontSize: "23px",
+					fontVariantNumeric: "tabular-nums",
+					flexShrink: 0,
 				}}
 			>
-				{normalizedFooterLabel ? <span>{normalizedFooterLabel}</span> : null}
+				<div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+					<div
+						style={{
+							width: "76px",
+							height: "4px",
+							borderRadius: "999px",
+							backgroundColor: colors.progressTrack,
+							overflow: "hidden",
+						}}
+					>
+						<div
+							style={{
+								width: `${Math.max(4, Math.min(100, slide.readingProgress))}%`,
+								height: "100%",
+								borderRadius: "999px",
+								backgroundColor: colors.accentColor,
+								opacity: 0.75,
+							}}
+						/>
+					</div>
+					<span>{slide.readingProgress}%</span>
+				</div>
+
 				<span>
-					{slide.pageNumber < slide.totalPages ? "继续左滑 →" : "点赞收藏不迷路"}
+					{slide.pageNumber} / {slide.totalPages}
 				</span>
-			</div>
+			</footer>
 		</div>
 	);
 }

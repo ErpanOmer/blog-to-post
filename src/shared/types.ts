@@ -3,15 +3,7 @@ export type ArticleStatus = "draft" | "reviewed" | "scheduled" | "published" | "
 export type PromptKey = "title" | "content" | "summary" | "tags" | "cover";
 
 export type XiaohongshuCardThemeId = "editorial" | "minimal-mono" | "fresh-notes" | "tech-pulse";
-
-export interface XiaohongshuAdaptResult {
-    title: string;
-    body: string;
-    tags: string[];
-    cardMarkdown: string;
-    usedAI: boolean;
-    fallbackReason?: string;
-}
+export type XiaohongshuCardFontSize = "sm" | "md" | "lg";
 
 export interface XiaohongshuCardPack {
     articleId: string;
@@ -20,7 +12,8 @@ export interface XiaohongshuCardPack {
     tags: string[];
     cardMarkdown: string;
     themeId: XiaohongshuCardThemeId;
-    sourceMode: "md2card" | "ai_md2card" | "article_images";
+    fontSize?: XiaohongshuCardFontSize;
+    sourceMode: "md2card" | "article_images";
     cardCount: number;
     cardImageUrls: string[];
     updatedAt: number;
@@ -45,8 +38,6 @@ export interface PlatformPublishSetting {
     useCoverImageAsHeader: boolean;
     headerSlot: string;
     footerSlot: string;
-    aiPrompt?: string;
-    defaultAiPrompt?: string;
 }
 
 export type PlatformPublishSettingsMap = Record<PublishablePlatformType, PlatformPublishSetting>;

@@ -21,7 +21,7 @@ import {
 } from "@/react-app/api";
 import { PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
-import { Loader2, RotateCcw, Save, Settings2 } from "lucide-react";
+import { Loader2, Save, Settings2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface PlatformPublishSettingsPanelProps {
@@ -41,7 +41,7 @@ const platformDescriptions: Record<PublishablePlatformType, string> = {
 	segmentfault: "SegmentFault Markdown 草稿与发布流程。",
 	"51cto": "51CTO Markdown 草稿流程，图片会先上传到 51CTO 图床。",
 	website: "个人网站 D1 Blog 发布与管理，图片地址保持原文链接。",
-	xiaohongshu: "小红书 3:4 图文笔记发布（独立浏览器侧车链路，支持草稿箱暂存与扫码登录），支持 md2card 按章节生成图卡与自定义 AI 提示词。",
+	xiaohongshu: "小红书 3:4 图文笔记发布（独立浏览器侧车链路，支持草稿箱暂存与扫码登录），1:1 复刻文章正文与配图为书页图卡。",
 };
 
 function formatSlotStats(value: string): string {
@@ -256,47 +256,6 @@ export function PlatformPublishSettingsPanel({
 							</div>
 						</div>
 					</div>
-
-					{activePlatform === "xiaohongshu" ? (
-						<div className="space-y-2 rounded-lg border border-design-border bg-design-background p-4">
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<div>
-									<Label htmlFor="xiaohongshu-ai-prompt" className="text-[13px] font-medium text-design-text">
-										小红书 AI 改写与 3:4 卡片提示词
-									</Label>
-									<p className="mt-0.5 text-[12px] text-design-textSecondary">
-										控制「AI 改写」生成的小红书标题（≤20字，同时用作第 1 张居中纯标题封面）、配文与话题；卡片正文默认 1:1 顺序复刻原文，需保持输出 title / body / tags（cardMarkdown 可选）。
-									</p>
-								</div>
-								<div className="flex items-center gap-2">
-									<span className="text-[12px] tabular-nums text-design-neutral">
-										{activeSetting.aiPrompt?.trim()
-											? `已自定义 · ${activeSetting.aiPrompt.trim().length} 字符`
-											: "使用默认提示词"}
-									</span>
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										onClick={() => updateActiveSetting("aiPrompt", "")}
-										disabled={!activeSetting.aiPrompt?.trim()}
-										className="gap-1 bg-white"
-									>
-										<RotateCcw className="h-3 w-3" />
-										恢复默认提示词
-									</Button>
-								</div>
-							</div>
-							<Textarea
-								id="xiaohongshu-ai-prompt"
-								rows={14}
-								value={activeSetting.aiPrompt?.trim() ? activeSetting.aiPrompt : (activeSetting.defaultAiPrompt ?? "")}
-								onChange={(event) => updateActiveSetting("aiPrompt", event.target.value)}
-								placeholder="留空则使用系统内置的小红书按章节卡片提示词模板"
-								className="min-h-[260px] resize-y bg-white font-mono text-[12.5px] leading-6"
-							/>
-						</div>
-					) : null}
 
 					<div className="space-y-5">
 						<div className="space-y-2">

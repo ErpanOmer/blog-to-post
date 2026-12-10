@@ -27,7 +27,7 @@ import type {
 import type {
 	PlatformPublishSettingsMap,
 	PublishablePlatformType,
-	XiaohongshuAdaptResult,
+	XiaohongshuCardFontSize,
 	XiaohongshuCardPack,
 	XiaohongshuCardThemeId,
 } from "@/shared/types";
@@ -952,22 +952,6 @@ export async function pollXiaohongshuQrStatus(
 	);
 }
 
-export async function adaptArticleForXiaohongshu(payload: {
-	articleId?: string;
-	title: string;
-	content: string;
-	summary?: string | null;
-	tags?: string[] | null;
-}): Promise<XiaohongshuAdaptResult> {
-	return parseJson<XiaohongshuAdaptResult>(
-		await fetch("/api/articles/xiaohongshu-adapt", {
-			method: "POST",
-			headers: jsonHeaders,
-			body: JSON.stringify(payload),
-		}),
-	);
-}
-
 export async function getXiaohongshuPack(articleId: string): Promise<XiaohongshuCardPack | null> {
 	const result = await parseJson<{ pack: XiaohongshuCardPack | null }>(
 		await fetch(`/api/articles/${encodeURIComponent(articleId)}/xiaohongshu-pack`, {
@@ -985,7 +969,8 @@ export async function saveXiaohongshuPack(
 		tags: string[];
 		cardMarkdown: string;
 		themeId: XiaohongshuCardThemeId;
-		sourceMode: "md2card" | "ai_md2card" | "article_images";
+		fontSize?: XiaohongshuCardFontSize;
+		sourceMode: "md2card" | "article_images";
 		cardImagesBase64?: string[];
 	},
 ): Promise<XiaohongshuCardPack> {

@@ -1,4 +1,4 @@
-import type { XiaohongshuCardThemeId } from "@/shared/types";
+import type { XiaohongshuCardFontSize, XiaohongshuCardThemeId } from "@/shared/types";
 
 export interface CardOutputFormat {
 	id: "xiaohongshu";
@@ -21,6 +21,7 @@ export type ContentBlockKind =
 	| "code"
 	| "blockquote"
 	| "table"
+	| "image"
 	| "thematic-break"
 	| "page-break";
 
@@ -34,8 +35,19 @@ export interface ContentBlock {
 	lang?: string;
 	headers?: string[];
 	rows?: string[][];
+	src?: string;
+	alt?: string;
+	caption?: string;
 	estimatedHeight: number;
 }
+
+export interface ImageDimensions {
+	width: number;
+	height: number;
+	failed?: boolean;
+}
+
+export type ImageDimensionsMap = Record<string, ImageDimensions>;
 
 export interface CoverSlide {
 	type: "cover";
@@ -48,10 +60,14 @@ export interface CoverSlide {
 
 export interface ContentSlide {
 	type: "content";
+	/** Running chapter / section title rendered in the top book header. */
 	title: string;
+	/** Short article/book title shown subtly in header when distinct from chapter title. */
+	bookTitle: string;
 	blocks: ContentBlock[];
 	pageNumber: number;
 	totalPages: number;
+	readingProgress: number;
 	densityScale?: number;
 	trimmed?: boolean;
 }
@@ -59,22 +75,22 @@ export interface ContentSlide {
 export type CardSlide = CoverSlide | ContentSlide;
 
 export interface CardThemeColors {
+	pageBackground: string;
 	coverBackground: string;
-	contentBackground: string;
-	cardBackground: string;
-	cardBorder: string;
+	hairlineColor: string;
 	titleColor: string;
-	subtitleColor: string;
 	bodyColor: string;
+	mutedColor: string;
 	accentColor: string;
-	tagBackground: string;
-	tagForeground: string;
-	footerBackground: string;
-	footerForeground: string;
 	codeBackground: string;
 	codeForeground: string;
+	codeBorder: string;
 	blockquoteBorder: string;
 	blockquoteBackground: string;
+	blockquoteText: string;
+	imageBorder: string;
+	imageBackground: string;
+	progressTrack: string;
 }
 
 export interface CardThemeTypography {
@@ -89,21 +105,22 @@ export interface CardThemeTypography {
 }
 
 export interface CardThemeLayout {
-	padding: number;
-	cardPadding: number;
-	cardBorderRadius: number;
+	paddingX: number;
+	paddingTop: number;
+	paddingBottom: number;
 	headerHeight: number;
 	footerHeight: number;
 	blockSpacing: number;
-	accentBarHeight: number;
+	maxImageHeight: number;
 }
 
 export interface CardTheme {
 	id: XiaohongshuCardThemeId;
+	fontSize: XiaohongshuCardFontSize;
 	displayName: string;
 	displayNameZh: string;
+	swatchColor: string;
 	colors: CardThemeColors;
 	typography: CardThemeTypography;
 	layout: CardThemeLayout;
-	coverStyle: "editorial" | "left-aligned" | "centered";
 }

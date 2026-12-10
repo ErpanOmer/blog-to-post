@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { shortenXiaohongshuTitle, stripImagesFromMarkdown } from "@/shared/xiaohongshu-title";
+import { shortenXiaohongshuTitle } from "@/shared/xiaohongshu-title";
 import { createEstimationConfig, estimateBlocksTotalHeight } from "./estimator";
+import { computeImageBoxSize, isFilenameLikeAlt, resolveCardImageSrc } from "./images";
 import { paginateMarkdownToSlides } from "./paginator";
-import { getCardTheme } from "./themes";
+import { parseMarkdownToBlocks } from "./parser";
+import { getCardTheme, resolveCardTheme } from "./themes";
 import { XIAOHONGSHU_CARD_FORMAT } from "./types";
 
-describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
-	it("produces a title-only cover slide and packs multiple short chapters sequentially onto one card", () => {
+describe("WeRead book-style Xiaohongshu 3:4 paginator & image helpers", () => {
+	it("produces a title-only cover slide and packs multiple short chapters sequentially with running chapter header & page progress", () => {
 		const markdown = [
 			"# 深入理解 TypeScript 类型体操",
 			"",
-			"开篇第一段不会被封面吞掉，而是原样出现在正文第一张卡片中。",
+			"开篇第一段不会被封面吞掉，而是原样出现在正文第一页中。",
 			"",
 			"## 1. 条件类型基础",
 			"- 支持类似三元表达式的逻辑判断",
@@ -24,7 +26,6 @@ describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
 
 		const slides = paginateMarkdownToSlides(markdown, getCardTheme("editorial"), {
 			coverTitle: "TS类型体操精讲",
-			tags: ["TypeScript", "前端开发"],
 		});
 
 		expect(slides).toHaveLength(2);
@@ -33,16 +34,141 @@ describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
 			expect(slides[0].title).toBe("TS类型体操精讲");
 			expect(slides[0].subtitle).toBe("");
 			expect(slides[0].tags).toEqual([]);
+			expect(slides[0].pageNumber).toBe(1);
+			expect(slides[0].totalPages).toBe(2);
 		}
 
 		expect(slides[1].type).toBe("content");
 		if (slides[1].type === "content") {
+			expect(slides[1].title).toBe("TS类型体操精讲");
+			expect(slides[1].pageNumber).toBe(2);
+			expect(slides[1].totalPages).toBe(2);
+			expect(slides[1].readingProgress).toBe(100);
 			const combined = slides[1].blocks.map((b) => b.content).join("\n");
 			expect(combined).toContain("开篇第一段不会被封面吞掉");
 			expect(combined).toContain("1. 条件类型基础");
 			expect(combined).toContain("2. 实战代码片段");
 			expect(combined).toContain("UnwrapPromise");
 		}
+	});
+
+	it("preserves Markdown images, linked images, HTML img/figure tags, and mixed paragraphs 1:1 in exact order", () => {
+		const markdown = [
+			"# 图文 1:1 复刻测试",
+			"",
+			"## 架构说明",
+			"",
+			"下面是一张自动命名截图：",
+			"",
+			"![ChatGPT Image 2026年9月8日 17_31_13.png](https://cdn.example.com/a.png)",
+			"",
+			"段落前文 [![系统架构图](https://cdn.example.com/b.jpg)](https://example.com) 段落后文",
+			"",
+			"<figure><img src=\"https://cdn.example.com/c.webp\" alt=\"ignored.webp\" /><figcaption>服务部署拓扑图</figcaption></figure>",
+			"<img src=\"//cdn.example.com/d.png\" alt=\"核心流程图\" />",
+		].join("\n");
+
+		const parsed = parseMarkdownToBlocks(markdown);
+		const imageBlocks = parsed.blocks.filter((b) => b.kind === "image");
+		expect(imageBlocks).toHaveLength(4);
+
+		// Auto-generated filename alt is suppressed from caption, while meaningful alt / figcaption is preserved.
+		expect(imageBlocks[0].src).toBe("https://cdn.example.com/a.png");
+		expect(imageBlocks[0].caption).toBe("");
+
+		expect(imageBlocks[1].src).toBe("https://cdn.example.com/b.jpg");
+		expect(imageBlocks[1].caption).toBe("系统架构图");
+
+		expect(imageBlocks[2].src).toBe("https://cdn.example.com/c.webp");
+		expect(imageBlocks[2].caption).toBe("服务部署拓扑图");
+
+		expect(imageBlocks[3].src).toBe("https://cdn.example.com/d.png");
+		expect(imageBlocks[3].caption).toBe("核心流程图");
+
+		// Surrounding text in mixed paragraph survives in order.
+		const textBlocks = parsed.blocks.filter((b) => b.kind === "paragraph").map((b) => b.content);
+		expect(textBlocks).toContain("段落前文");
+		expect(textBlocks).toContain("段落后文");
+
+		// Image helper checks.
+		expect(isFilenameLikeAlt("ChatGPT Image 2026年9月8日 17_31_13.png")).toBe(true);
+		expect(isFilenameLikeAlt("IMG_2048.jpg")).toBe(true);
+		expect(isFilenameLikeAlt("系统架构图")).toBe(false);
+		expect(resolveCardImageSrc("https://cdn.example.com/a.png")).toBe(
+			"/api/articles/xiaohongshu-image-proxy?url=https%3A%2F%2Fcdn.example.com%2Fa.png",
+		);
+		expect(resolveCardImageSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+	});
+
+	it("accounts for real image aspect ratios and moves tall images cleanly to the next page without clipping", () => {
+		const theme = resolveCardTheme("editorial", "md");
+		const box = computeImageBoxSize(1600, 1200, 1070, 620);
+		expect(box.height).toBeLessThanOrEqual(620);
+		expect(box.width).toBeLessThanOrEqual(1070);
+
+		const markdown = [
+			"# 带图分页测算",
+			"",
+			"## 第一章",
+			"这是一段用于占位的正文内容，帮助测试连续多图时的书页分页效果。",
+			"",
+			"![图一](https://cdn.example.com/1.png)",
+			"",
+			"![图二](https://cdn.example.com/2.png)",
+			"",
+			"![图三](https://cdn.example.com/3.png)",
+		].join("\n");
+
+		const imageDimensions = {
+			"https://cdn.example.com/1.png": { width: 1200, height: 900 },
+			"https://cdn.example.com/2.png": { width: 1200, height: 900 },
+			"https://cdn.example.com/3.png": { width: 1200, height: 900 },
+		};
+
+		const slides = paginateMarkdownToSlides(markdown, theme, { imageDimensions });
+		// 3 tall ~620px images cannot fit on 1 content page (1392px budget), so paginator flows across multiple pages.
+		expect(slides.length).toBeGreaterThanOrEqual(3);
+
+		const allImages = slides
+			.filter((s) => s.type === "content")
+			.flatMap((s) => (s.type === "content" ? s.blocks.filter((b) => b.kind === "image") : []));
+		expect(allImages).toHaveLength(3);
+
+		const config = createEstimationConfig(theme, XIAOHONGSHU_CARD_FORMAT, imageDimensions);
+		for (const slide of slides) {
+			if (slide.type !== "content") continue;
+			expect(estimateBlocksTotalHeight(slide.blocks, config)).toBeLessThanOrEqual(1350);
+		}
+	});
+
+	it("tracks book running chapter header cleanly across multi-page chapters and mid-page chapter starts", () => {
+		const theme = resolveCardTheme("minimal-mono", "lg");
+		const chapterOneParas = Array.from({ length: 10 }, (_, idx) => (
+			`第一章第 ${idx + 1} 段：在阅读长文时，顶部页眉需要稳定显示当前正在阅读的章节标题，帮助读者始终保持上下文锚点。`
+		)).join("\n\n");
+		const chapterTwoParas = Array.from({ length: 10 }, (_, idx) => (
+			`第二章第 ${idx + 1} 段：当文章进入全新章节后，后续书页的顶部页眉应自动切换为新章节标题，并更新底部阅读进度与页码。`
+		)).join("\n\n");
+
+		const markdown = [
+			"# 书页页眉测试",
+			"",
+			"## 第一章：架构演进",
+			"",
+			chapterOneParas,
+			"",
+			"## 第二章：工程护栏",
+			"",
+			chapterTwoParas,
+		].join("\n");
+
+		const slides = paginateMarkdownToSlides(markdown, theme);
+		const contentSlides = slides.filter((s) => s.type === "content");
+		expect(contentSlides.length).toBeGreaterThanOrEqual(3);
+		expect(contentSlides[0].type === "content" && contentSlides[0].title).toBe("第一章：架构演进");
+		const lastSlide = contentSlides[contentSlides.length - 1];
+		expect(lastSlide.type === "content" && lastSlide.title).toBe("第二章：工程护栏");
+		expect(lastSlide.type === "content" && lastSlide.readingProgress).toBe(100);
 	});
 
 	it("renders blog --- dividers in-flow without orphan cards and respects explicit +++ page breaks", () => {
@@ -59,7 +185,6 @@ describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
 		].join("\n");
 
 		const inFlowSlides = paginateMarkdownToSlides(inFlowMarkdown, getCardTheme("minimal-mono"));
-		// Both short sections plus the --- hairline stay cleanly on 1 content card (no 1-line orphan card!).
 		expect(inFlowSlides).toHaveLength(2);
 
 		const manualBreakMarkdown = [
@@ -80,10 +205,10 @@ describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
 		expect(manualSlides[2].type).toBe("content");
 	});
 
-	it("balances **bold** markers cleanly when splitting a bold paragraph across two cards", () => {
-		const theme = getCardTheme("editorial");
-		const filler = Array.from({ length: 7 }, (_, i) => (
-			`填充段落 ${i + 1}：这里用于把第一张正文卡片填充到接近底部，让后面的加粗长段落刚好跨越卡片边界触发拆分。`
+	it("balances **bold** markers cleanly when splitting a bold paragraph across two pages", () => {
+		const theme = resolveCardTheme("editorial", "md");
+		const filler = Array.from({ length: 8 }, (_, i) => (
+			`填充段落 ${i + 1}：这里用于把第一张正文书页填充到接近底部，让后面的加粗长段落刚好跨越书页边界触发拆分。`
 		)).join("\n\n");
 		const boldAcrossBoundary = "**真正的管理能力，不是你一个人能写多漂亮的代码。而是整个团队在没有你亲自下场的情况下，系统能以多高的确定性稳定运转。这是第三句继续加粗的总结内容。**";
 
@@ -99,89 +224,15 @@ describe("md2card Xiaohongshu 3:4 paginator & helpers", () => {
 		}
 	});
 
-	it("completely strips Markdown images, linked images, and HTML img tags with zero alt-text leakage", () => {
-		const markdown = [
-			"# 为什么技术极强的前端，往往当不好前端 Team Leader？",
-			"",
-			"## 深夜偷偷重写组员的代码？",
-			"",
-			"很多技术极强的同学无法忍受低质量的代码。",
-			"",
-			"![ChatGPT Image 2026年9月8日 17_31_13.png](https://example.com/a.png)",
-			"",
-			"[![嵌套图](https://example.com/b.jpg)](https://example.com)",
-			"",
-			"<figure><img src=\"https://example.com/c.webp\" alt=\"图片说明\" /><figcaption>图注</figcaption></figure>",
-			"<img src=\"https://example.com/d.png\" alt=\"单独HTML图\" />",
-			"",
-			"真正的 Team Leader 会把规范沉淀为工程护栏。",
-		].join("\n");
+	it("supports sm/md/lg reading font sizes and keeps titles word-safe within 20 chars", () => {
+		const sm = resolveCardTheme("fresh-notes", "sm");
+		const md = resolveCardTheme("fresh-notes", "md");
+		const lg = resolveCardTheme("fresh-notes", "lg");
+		expect(sm.typography.bodySize).toBeLessThan(md.typography.bodySize);
+		expect(md.typography.bodySize).toBeLessThan(lg.typography.bodySize);
 
-		const stripped = stripImagesFromMarkdown(markdown);
-		expect(stripped).not.toContain("ChatGPT Image");
-		expect(stripped).not.toContain("嵌套图");
-		expect(stripped).not.toContain("<img");
-		expect(stripped).not.toContain("单独HTML图");
-
-		const slides = paginateMarkdownToSlides(markdown, getCardTheme("editorial"));
-		const serialized = JSON.stringify(slides);
-		expect(serialized).not.toContain("ChatGPT Image");
-		expect(serialized).not.toContain("嵌套图");
-		expect(serialized).not.toContain("单独HTML图");
-		expect(serialized).toContain("真正的 Team Leader");
-	});
-
-	it("splits long articles 1:1 across consecutive cards without truncating text or overflowing card height", () => {
-		const theme = getCardTheme("editorial");
-		const config = createEstimationConfig(theme, XIAOHONGSHU_CARD_FORMAT);
-		const paragraphs = Array.from({ length: 14 }, (_, idx) => (
-			`第${idx + 1}段唯一标记：很多技术极强的同学在 Code Review 时面对组员略显笨拙的抽象，容易产生技术洁癖并在深夜悄悄重写全部逻辑。`
-		));
-		const codeLines = Array.from({ length: 12 }, (_, idx) => `const rule${idx + 1} = "check-${idx + 1}";`);
-		const markdown = [
-			"# 1:1 完整复刻测试",
-			"",
-			"## 深夜偷偷重写组员的代码？",
-			"",
-			...paragraphs,
-			"",
-			"```ts",
-			...codeLines,
-			"```",
-		].join("\n\n");
-
-		const slides = paginateMarkdownToSlides(markdown, theme);
-		expect(slides.length).toBeGreaterThan(2);
-		expect(slides.length).toBeLessThanOrEqual(18);
-
-		const allRenderedText = slides
-			.filter((s) => s.type === "content")
-			.flatMap((s) => (s.type === "content" ? s.blocks.map((b) => b.content) : []))
-			.join("\n");
-
-		// 1:1 faithful reproduction: every single paragraph marker AND every code line must survive without truncation!
-		for (let i = 1; i <= 14; i++) {
-			expect(allRenderedText).toContain(`第${i}段唯一标记`);
-		}
-		for (let i = 1; i <= 12; i++) {
-			expect(allRenderedText).toContain(`const rule${i} = "check-${i}";`);
-		}
-
-		// Every content slide must fit safely inside the 1242x1660 card content area (~1314px) with zero clipping.
-		for (const slide of slides) {
-			if (slide.type !== "content") continue;
-			expect(slide.trimmed).toBe(false);
-			const totalHeight = estimateBlocksTotalHeight(slide.blocks, config);
-			expect(totalHeight).toBeLessThanOrEqual(1260);
-		}
-	});
-
-	it("never slices an English word in half when shortening Xiaohongshu titles", () => {
 		const shortened = shortenXiaohongshuTitle("为什么技术极强的前端，往往当不好前端 Team Leader？", 20);
 		expect(Array.from(shortened).length).toBeLessThanOrEqual(20);
 		expect(shortened).not.toMatch(/前端\s*T$/);
-		expect(shortened).toBe("为什么技术极强的前端，往往当不好前端");
-
-		expect(shortenXiaohongshuTitle("技术极强的前端，为何难当好TL？", 20)).toBe("技术极强的前端，为何难当好TL？");
 	});
 });

@@ -18,8 +18,7 @@ import {
 	type XiaohongshuHashTag,
 } from "@/worker/utils/xiaohongshu-client";
 import {
-	adaptArticleForXiaohongshu,
-	buildFallbackXiaohongshuAdaptation,
+	buildDefaultXiaohongshuMeta,
 	getXiaohongshuCardImageBytes,
 	getXiaohongshuPack,
 	trimToCodePoints,
@@ -258,33 +257,20 @@ export default class XiaohongshuAccountService extends AbstractAccountService {
 		}
 
 		if (candidates.length === 0) {
-			const adapted = this.env
-				? await adaptArticleForXiaohongshu(this.env, {
-					title: article.title,
-					content: article.content,
-					summary: article.summary,
-					tags: article.tags,
-				})
-				: buildFallbackXiaohongshuAdaptation({
-					title: article.title,
-					content: article.content,
-					summary: article.summary,
-					tags: article.tags,
-				});
+			const defaults = buildDefaultXiaohongshuMeta({
+				title: article.title,
+				content: article.content,
+				summary: article.summary,
+				tags: article.tags,
+			});
 
-			rawTitle = savedPack?.title || adapted.title;
-			rawBody = savedPack?.body || adapted.body;
-			rawTags = savedPack?.tags?.length ? savedPack.tags : adapted.tags;
+			rawTitle = savedPack?.title || defaults.title;
+			rawBody = savedPack?.body || defaults.body;
+			rawTags = savedPack?.tags?.length ? savedPack.tags : defaults.tags;
 
 			await this.tracePublish({
-				stage: "xhs_content_adapted",
-				message: adapted.usedAI
-					? "未找到预渲染图卡，已使用现有 AI 生成小红书标题与正文并提取文章配图"
-					: "未找到预渲染图卡，已使用默认规则提取小红书文案与文章配图",
-				metadata: {
-					usedAI: adapted.usedAI,
-					fallbackReason: adapted.fallbackReason ?? null,
-				},
+				stage: "xhs_content_prepared",
+				message: "未找到预渲染图卡，已按文章原文提取小红书文案与配图",
 			});
 
 			const imageUrls = new Set<string>();
@@ -329,7 +315,7 @@ export default class XiaohongshuAccountService extends AbstractAccountService {
 
 		if (candidates.length === 0) {
 			throw new Error(
-				"小红书图文笔记至少需要 1 张图片。请在发布弹窗的小红书条目右上角打开「3:4 图文卡片」生成图卡，或为文章添加封面/正文配图。",
+				"小红书图文笔记至少需要 1 张图片。请在文章编辑页右上角打开「小红书工作台」或在发布弹窗中打开「3:4 图卡」生成图卡，或为文章添加封面/正文配图。",
 			);
 		}
 
