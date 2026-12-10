@@ -68,7 +68,6 @@ const ArticleNewRoute = ({ state, actions }: { state: AppState; actions: AppActi
         if (saved) navigate(`/articles/${saved.id}`);
         return saved;
       }}
-      onSaveDraftSilently={actions.handleSave}
       onQuickPublish={actions.handleQuickPublish}
     />
   );
@@ -127,7 +126,6 @@ const ArticleEditRoute = ({ state, actions }: { state: AppState; actions: AppAct
         if (saved) navigate(`/articles/${saved.id}`);
         return saved;
       }}
-      onSaveDraftSilently={actions.handleSave}
       onQuickPublish={actions.handleQuickPublish}
     />
   );

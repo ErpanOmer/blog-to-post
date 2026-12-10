@@ -18,6 +18,22 @@ export const PUBLISHABLE_PLATFORMS = [
 	"xiaohongshu",
 ] as const satisfies readonly PublishablePlatformType[];
 
+/**
+ * Platforms temporarily hidden from the frontend UI while preserving backend
+ * adapters, shared types, and feature code in the repository.
+ */
+export const HIDDEN_UI_PLATFORMS: ReadonlySet<PublishablePlatformType> = new Set([
+	"xiaohongshu",
+]);
+
+export const VISIBLE_PUBLISHABLE_PLATFORMS: readonly PublishablePlatformType[] = PUBLISHABLE_PLATFORMS.filter(
+	(platform) => !HIDDEN_UI_PLATFORMS.has(platform),
+);
+
+export function isHiddenUiPlatform(platform: PlatformType | string | null | undefined): boolean {
+	return Boolean(platform && HIDDEN_UI_PLATFORMS.has(platform as PublishablePlatformType));
+}
+
 export const PLATFORM_DISPLAY_NAMES: Record<PublishablePlatformType, string> = {
 	juejin: "掘金",
 	zhihu: "知乎",

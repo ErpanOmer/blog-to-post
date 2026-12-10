@@ -1,15 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpen, Layers, Loader2, PanelRight, Rocket, Save, Settings2, Sparkles } from "lucide-react";
+import { ArrowLeft, Loader2, Rocket, Save, Settings2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { cn } from "@/lib/utils";
 import { ArticleEditor } from "@/react-app/components/ArticleEditor";
 import { ArticleAISettingsDialog } from "@/react-app/components/ArticleAISettingsDialog";
 import { GenerationPanel } from "@/react-app/components/GenerationPanel";
 import { TitleGenerator } from "@/react-app/components/TitleGenerator";
-import { XiaohongshuCardStudioDialog } from "@/react-app/features/xiaohongshu/XiaohongshuCardStudioDialog";
-import { XiaohongshuPreviewSidebar } from "@/react-app/features/xiaohongshu/XiaohongshuPreviewSidebar";
-import { useXiaohongshuWorkbench } from "@/react-app/features/xiaohongshu/useXiaohongshuWorkbench";
 import type { Article } from "@/react-app/types";
 
 interface ArticleEditorPageProps {
@@ -23,7 +19,6 @@ interface ArticleEditorPageProps {
   onTitleChange: (title: string) => void;
   onArticleUpdate: (updates: Partial<Article>) => void;
   onSave: () => Promise<Article | null> | void;
-  onSaveDraftSilently?: () => Promise<Article | null>;
   onQuickPublish: () => void;
 }
 
@@ -38,28 +33,12 @@ export function ArticleEditorPage({
   onTitleChange,
   onArticleUpdate,
   onSave,
-  onSaveDraftSilently,
   onQuickPublish,
 }: ArticleEditorPageProps) {
   const hasTitle = Boolean(draft?.title?.trim());
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showAISettings, setShowAISettings] = useState(false);
-  const [showXhsSidebar, setShowXhsSidebar] = useState(false);
-  const [showXhsStudio, setShowXhsStudio] = useState(false);
   const editorDisabled = isGenerating || isSaving;
-
-  const xhsWorkbench = useXiaohongshuWorkbench({
-    article: draft,
-    enabled: Boolean(draft),
-    onEnsureSaved: async () => {
-      if (onSaveDraftSilently) {
-        const saved = await onSaveDraftSilently();
-        return saved ?? draft;
-      }
-      const saved = await onSave();
-      return saved ?? draft;
-    },
-  });
 
   // 保护机制：如果用户试图关闭页面或刷新，给出浏览器原生提示
   useEffect(() => {
@@ -118,52 +97,13 @@ export function ArticleEditorPage({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowXhsSidebar((prev) => !prev)}
-              disabled={editorDisabled || !isDraftSaveable}
-              title={!isDraftSaveable ? "请先填写标题或正文" : "展开/收起右侧小红书 3:4 书页实时预览"}
-              type="button"
-              className={cn(
-                "gap-1.5",
-                showXhsSidebar && "border-brand-500 bg-brand-50 text-brand-600 hover:bg-brand-50 hover:text-brand-700",
-              )}
-            >
-              <PanelRight className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">小红书预览</span>
-              {isDraftSaveable ? (
-                <span
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-[11px] tabular-nums leading-none",
-                    showXhsSidebar ? "bg-brand-500 text-white" : "bg-design-background text-design-textSecondary",
-                  )}
-                >
-                  {xhsWorkbench.slides.length}页
-                </span>
-              ) : null}
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowXhsStudio(true)}
-              disabled={editorDisabled || !isDraftSaveable}
-              title={!isDraftSaveable ? "请先填写标题或正文" : "打开小红书 3:4 图文卡片全屏工作台"}
-              type="button"
-              className="gap-1.5"
-            >
-              {showXhsSidebar ? <Layers className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
-              <span className="hidden md:inline">小红书工作台</span>
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
               onClick={() => setShowAISettings(true)}
               disabled={editorDisabled}
               type="button"
               className="gap-1.5"
             >
               <Settings2 className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">AI 设置</span>
+              <span className="hidden md:inline">AI 设置</span>
             </Button>
 
             <Button
@@ -196,15 +136,8 @@ export function ArticleEditorPage({
       </div>
 
       {/* Editor layout */}
-      <div
-        className={cn(
-          "grid min-h-0 flex-1 grid-cols-1 overflow-x-hidden",
-          showXhsSidebar
-            ? "xl:grid-cols-[clamp(290px,20vw,340px)_minmax(0,1fr)_clamp(296px,22vw,356px)]"
-            : "xl:grid-cols-[clamp(380px,20vw,450px)_minmax(0,1fr)]",
-        )}
-      >
-        <aside className="min-w-0 overflow-y-auto border-r border-design-border bg-design-background p-4 custom-scrollbar">
+      <div className="grid min-h-0 flex-1 grid-cols-1 xl:grid-cols-[clamp(380px,20vw,450px)_minmax(0,1fr)]">
+        <aside className="overflow-y-auto border-r border-design-border bg-design-background p-4 custom-scrollbar">
           <div className="space-y-3">
             <TitleGenerator title={draft?.title ?? ""} onTitleChange={onTitleChange} disabled={editorDisabled} hideAIActions />
           </div>
@@ -214,16 +147,6 @@ export function ArticleEditorPage({
         <section className="min-w-0 overflow-y-auto bg-white p-4 lg:p-5 xl:p-6 custom-scrollbar">
           <ArticleEditor article={draft} onChange={onArticleUpdate} disabled={editorDisabled} hideAIActions />
         </section>
-
-        {showXhsSidebar ? (
-          <XiaohongshuPreviewSidebar
-            workbench={xhsWorkbench}
-            studioOpen={showXhsStudio}
-            onOpenStudio={() => setShowXhsStudio(true)}
-            onClose={() => setShowXhsSidebar(false)}
-            disabled={editorDisabled}
-          />
-        ) : null}
       </div>
 
       <ConfirmDialog
@@ -237,12 +160,6 @@ export function ArticleEditorPage({
         onConfirm={handleConfirmExit}
       />
       <ArticleAISettingsDialog open={showAISettings} onOpenChange={setShowAISettings} />
-      <XiaohongshuCardStudioDialog
-        open={showXhsStudio}
-        onOpenChange={setShowXhsStudio}
-        article={draft}
-        workbench={xhsWorkbench}
-      />
     </div>
   );
 }

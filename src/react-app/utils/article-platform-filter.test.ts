@@ -2,8 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Article } from "@/react-app/types";
 import type { ArticlePublication } from "@/react-app/types/publications";
 import {
+	PUBLISHABLE_PLATFORMS,
+	VISIBLE_PUBLISHABLE_PLATFORMS,
+	isHiddenUiPlatform,
+} from "@/shared/platform-settings";
+import {
 	buildArticlePlatformCounts,
 	filterArticlesByPlatforms,
+	isKnownPublishablePlatform,
 	isPublicationCountedForPlatformFilter,
 } from "./article-platform-filter";
 
@@ -96,5 +102,21 @@ describe("article-platform-filter", () => {
 
 		const multiFiltered = filterArticlesByPlatforms(articles, history, new Set(["zhihu", "51cto"]));
 		expect(multiFiltered.map((a) => a.id)).toEqual(["a1", "a2"]);
+	});
+
+	it("hides xiaohongshu from frontend platform lists and counts while preserving backend platform support", () => {
+		expect(PUBLISHABLE_PLATFORMS).toContain("xiaohongshu");
+		expect(VISIBLE_PUBLISHABLE_PLATFORMS).not.toContain("xiaohongshu");
+		expect(isHiddenUiPlatform("xiaohongshu")).toBe(true);
+		expect(isHiddenUiPlatform("zhihu")).toBe(false);
+		expect(isKnownPublishablePlatform("xiaohongshu")).toBe(false);
+		expect(isKnownPublishablePlatform("zhihu")).toBe(true);
+
+		const articles = [makeArticle("a1")];
+		const history: ArticlePublication[] = [
+			makePublication({ id: "p-xhs", articleId: "a1", platform: "xiaohongshu", status: "published" }),
+		];
+		const counts = buildArticlePlatformCounts(articles, history);
+		expect(counts.get("xiaohongshu")).toBeUndefined();
 	});
 });

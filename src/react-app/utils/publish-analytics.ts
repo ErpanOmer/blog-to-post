@@ -3,7 +3,8 @@ import type { AccountStatistics, ArticlePublication } from "@/react-app/types/pu
 import type { PublishablePlatformType } from "@/shared/types";
 import {
 	PLATFORM_DISPLAY_NAMES,
-	PUBLISHABLE_PLATFORMS,
+	VISIBLE_PUBLISHABLE_PLATFORMS,
+	isHiddenUiPlatform,
 	isPublishablePlatform,
 } from "@/shared/platform-settings";
 import { isPublicationCountedForPlatformFilter } from "./article-platform-filter";
@@ -166,7 +167,7 @@ export function buildPlatformAnalytics(
 		? publications.filter((pub) => getPublicationTimestamp(pub) >= sinceMs)
 		: publications;
 
-	return PUBLISHABLE_PLATFORMS.map((platform) => {
+	return VISIBLE_PUBLISHABLE_PLATFORMS.map((platform) => {
 		const platformPubs = filteredPubs.filter((pub) => pub.platform === platform);
 		const platformAccounts = accounts.filter((account) => account.platform === platform);
 
@@ -242,13 +243,13 @@ export function buildAccountAnalytics(
 
 	const platformAccountCounts = new Map<PublishablePlatformType, number>();
 	for (const account of accounts) {
-		if (!isPublishablePlatform(account.platform)) continue;
+		if (!isPublishablePlatform(account.platform) || isHiddenUiPlatform(account.platform)) continue;
 		platformAccountCounts.set(account.platform, (platformAccountCounts.get(account.platform) ?? 0) + 1);
 	}
 
 	const rows: AccountAnalyticsRow[] = [];
 	for (const account of accounts) {
-		if (!isPublishablePlatform(account.platform)) continue;
+		if (!isPublishablePlatform(account.platform) || isHiddenUiPlatform(account.platform)) continue;
 		const platform = account.platform;
 		const platformLabel = PLATFORM_DISPLAY_NAMES[platform];
 		const accountName = account.userName?.trim() || platformLabel;

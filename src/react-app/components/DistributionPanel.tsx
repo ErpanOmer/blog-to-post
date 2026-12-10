@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
-import { PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
+import { VISIBLE_PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
 
 export function DistributionPanel({ article, selectedPlatforms, onToggle, onPublish, onSchedule }: {
 	article: Article | null;
@@ -12,7 +12,7 @@ export function DistributionPanel({ article, selectedPlatforms, onToggle, onPubl
 	onPublish: () => void;
 	onSchedule: () => void;
 }) {
-	const options: PlatformType[] = [...PUBLISHABLE_PLATFORMS];
+	const options: PlatformType[] = [...VISIBLE_PUBLISHABLE_PLATFORMS];
 
 	return (
 		<div className="space-y-4">

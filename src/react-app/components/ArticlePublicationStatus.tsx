@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, Clock, ExternalLink, FileEdit, Loader2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PlatformBadge } from "@/react-app/components/PlatformBrand";
+import { isHiddenUiPlatform } from "@/shared/platform-settings";
 
 interface ArticlePublicationStatusProps {
 	articleId: string;
@@ -86,7 +87,11 @@ export function ArticlePublicationStatus({
 	const [activePlatform, setActivePlatform] = useState<string | null>(null);
 	const [isLoadingStandalone, setIsLoadingStandalone] = useState(true);
 	const usesSharedData = publicationItems !== undefined;
-	const publications = publicationItems ?? loadedPublications;
+	const rawPublications = publicationItems ?? loadedPublications;
+	const publications = useMemo(
+		() => rawPublications.filter((item) => !isHiddenUiPlatform(item.platform)),
+		[rawPublications],
+	);
 	const accountNames = publicationAccountNames ?? loadedAccountNames;
 	const isLoading = publicationDataLoading ?? isLoadingStandalone;
 

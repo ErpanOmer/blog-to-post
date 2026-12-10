@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
-	PUBLISHABLE_PLATFORMS,
+	VISIBLE_PUBLISHABLE_PLATFORMS,
+	isHiddenUiPlatform,
 	normalizePlatformPublishSettings,
 } from "@/shared/platform-settings";
 import type {
@@ -60,12 +61,15 @@ export function PlatformPublishSettingsPanel({
 	const [settings, setSettings] = useState<PlatformPublishSettingsMap>(() =>
 		normalizePlatformPublishSettings(initialSettings),
 	);
-	const [activePlatform, setActivePlatform] = useState<PublishablePlatformType>(initialPlatform);
+	const resolvedInitialPlatform: PublishablePlatformType = isHiddenUiPlatform(initialPlatform)
+		? VISIBLE_PUBLISHABLE_PLATFORMS[0]
+		: initialPlatform;
+	const [activePlatform, setActivePlatform] = useState<PublishablePlatformType>(resolvedInitialPlatform);
 	const [isLoading, setIsLoading] = useState(persist && !initialSettings);
 	const [isSaving, setIsSaving] = useState(false);
 
 	useEffect(() => {
-		setActivePlatform(initialPlatform);
+		setActivePlatform(isHiddenUiPlatform(initialPlatform) ? VISIBLE_PUBLISHABLE_PLATFORMS[0] : initialPlatform);
 	}, [initialPlatform]);
 
 	useEffect(() => {
@@ -102,7 +106,7 @@ export function PlatformPublishSettingsPanel({
 
 	const activeSetting = settings[activePlatform];
 	const enabledCount = useMemo(
-		() => PUBLISHABLE_PLATFORMS.filter((platform) => settings[platform]?.enabled).length,
+		() => VISIBLE_PUBLISHABLE_PLATFORMS.filter((platform) => settings[platform]?.enabled).length,
 		[settings],
 	);
 
@@ -160,10 +164,10 @@ export function PlatformPublishSettingsPanel({
 						<Settings2 className="h-4 w-4 text-brand-500" />
 						平台
 					</CardTitle>
-					<CardDescription>已启用 {enabledCount} / {PUBLISHABLE_PLATFORMS.length}</CardDescription>
+					<CardDescription>已启用 {enabledCount} / {VISIBLE_PUBLISHABLE_PLATFORMS.length}</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-1.5">
-					{PUBLISHABLE_PLATFORMS.map((platform) => {
+					{VISIBLE_PUBLISHABLE_PLATFORMS.map((platform) => {
 						const item = settings[platform];
 						const active = platform === activePlatform;
 						return (

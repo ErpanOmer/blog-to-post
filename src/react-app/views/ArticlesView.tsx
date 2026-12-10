@@ -10,6 +10,7 @@ import { getPlatformAccounts, getPublications, validateAllArticlePublicationLink
 import type { Article } from "@/react-app/types";
 import type { ArticlePublication } from "@/react-app/types/publications";
 import { subscribeToArticlePublicationUpdates } from "@/react-app/services/publication-events";
+import { isHiddenUiPlatform } from "@/shared/platform-settings";
 
 interface ArticlesViewProps {
   articles: Article[];
@@ -32,7 +33,7 @@ export function ArticlesView({ articles, onViewDetail, onEdit, onDelete, onDelet
     if (publicationHistoryLoadingRef.current) return;
     publicationHistoryLoadingRef.current = true;
     try {
-      const history = await getPublications();
+      const history = (await getPublications()).filter((pub) => !isHiddenUiPlatform(pub.platform));
       const nextSignature = history
         .map((publication) => [
           publication.id,
@@ -94,7 +95,7 @@ export function ArticlesView({ articles, onViewDetail, onEdit, onDelete, onDelet
     try {
       const result = await validateAllArticlePublicationLinks();
       publicationHistorySignatureRef.current = null;
-      setPublications(result.publications);
+      setPublications(result.publications.filter((pub) => !isHiddenUiPlatform(pub.platform)));
       toast.success(
         `链接清理完成：去重 ${result.deduplicated.length} 条，移除失效 ${result.removed.length} 条，恢复 ${result.restored.length} 条`,
       );

@@ -29,18 +29,17 @@ import {
 	getPlatformAccounts,
 	getPlatformPublishSettings,
 	getPublishTask,
-	getXiaohongshuPack,
 	type PlatformAccount,
 } from "@/react-app/api";
 import { PublishProgress } from "./PublishProgress";
 import { PlatformPublishSettingsDialog } from "./PlatformPublishSettingsDialog";
-import { XiaohongshuCardStudioDialog } from "@/react-app/features/xiaohongshu/XiaohongshuCardStudioDialog";
 import { PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
 import type { Article } from "@/react-app/types";
 import type { AccountConfig, PublishTask, PublishTaskStep } from "@/react-app/types/publications";
 import { notifyArticlePublicationsUpdated } from "@/react-app/services/publication-events";
 import {
+	isHiddenUiPlatform,
 	isPublishablePlatform,
 	normalizePlatformPublishSettings,
 } from "@/shared/platform-settings";
@@ -48,7 +47,6 @@ import type {
 	PlatformPublishSetting,
 	PlatformPublishSettingsMap,
 	PublishablePlatformType,
-	XiaohongshuCardPack,
 } from "@/shared/types";
 
 const POLL_INTERVAL_MS = 3000;
@@ -148,9 +146,6 @@ export function PublishDialog({
 	const [taskSteps, setTaskSteps] = useState<PublishTaskStep[]>([]);
 	const [isPolling, setIsPolling] = useState(false);
 	const [pollingWarning, setPollingWarning] = useState<string | null>(null);
-	const [xhsPack, setXhsPack] = useState<XiaohongshuCardPack | null>(null);
-	const [xhsPackLoading, setXhsPackLoading] = useState(false);
-	const [xhsStudioOpen, setXhsStudioOpen] = useState(false);
 	const notifiedPublicationStepIdsRef = useRef(new Set<string>());
 	const notifiedTerminalTaskIdsRef = useRef(new Set<string>());
 
@@ -175,7 +170,7 @@ export function PublishDialog({
 			]);
 			const settings = normalizePlatformPublishSettings(remoteSettings);
 			const activeAccounts = allAccounts.filter((item) => {
-				if (!item.isActive || !item.isVerified || !isPublishablePlatform(item.platform)) return false;
+				if (!item.isActive || !item.isVerified || !isPublishablePlatform(item.platform) || isHiddenUiPlatform(item.platform)) return false;
 				return settings[item.platform].enabled;
 			});
 
@@ -427,34 +422,6 @@ export function PublishDialog({
 	};
 
 	const isSingleArticle = articles.length === 1;
-	const hasXiaohongshuAccount = Boolean(accountsByPlatform.xiaohongshu?.length);
-
-	useEffect(() => {
-		if (!open || !isSingleArticle || !hasXiaohongshuAccount) {
-			setXhsPack(null);
-			setXhsPackLoading(false);
-			return;
-		}
-		const articleId = articles[0]?.id;
-		if (!articleId) return;
-
-		let cancelled = false;
-		setXhsPackLoading(true);
-		void getXiaohongshuPack(articleId)
-			.then((pack) => {
-				if (!cancelled) setXhsPack(pack);
-			})
-			.catch(() => {
-				if (!cancelled) setXhsPack(null);
-			})
-			.finally(() => {
-				if (!cancelled) setXhsPackLoading(false);
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [articles, hasXiaohongshuAccount, isSingleArticle, open]);
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -643,35 +610,6 @@ export function PublishDialog({
 															{setting.enabled ? getPlatformBadgeText(setting) : "本次禁用"}
 														</Badge>
 													) : null}
-													{platform === "xiaohongshu" && isSingleArticle ? (
-														<Button
-															type="button"
-															variant="outline"
-															size="xs"
-															onClick={() => setXhsStudioOpen(true)}
-															disabled={platformDisabled}
-															className={cn(
-																"h-8 shrink-0 gap-1.5 bg-white px-2.5 text-[12px]",
-																xhsPack && xhsPack.cardCount > 0
-																	? "border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-																	: "border-design-border text-design-text hover:border-brand-300 hover:text-brand-600",
-															)}
-															title="打开小红书 3:4 图文卡片工作台"
-														>
-															{xhsPackLoading ? (
-																<Loader2 className="h-3.5 w-3.5 animate-spin" />
-															) : (
-																<Layers className="h-3.5 w-3.5" />
-															)}
-															<span>
-																{xhsPackLoading
-																	? "检查图卡..."
-																	: xhsPack && xhsPack.cardCount > 0
-																		? `3:4 图卡 (${xhsPack.cardCount}张)`
-																		: "3:4 图文卡片"}
-															</span>
-														</Button>
-													) : null}
 													<Button
 														type="button"
 														variant="ghost"
@@ -792,15 +730,6 @@ export function PublishDialog({
 					</Button>
 				</DialogFooter>
 			</DialogContent>
-
-			{isSingleArticle && articles[0] ? (
-				<XiaohongshuCardStudioDialog
-					open={xhsStudioOpen}
-					onOpenChange={setXhsStudioOpen}
-					article={articles[0]}
-					onPackSaved={(pack) => setXhsPack(pack)}
-				/>
-			) : null}
 
 			<PlatformPublishSettingsDialog
 				open={settingsOpen}

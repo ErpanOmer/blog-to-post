@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-	PUBLISHABLE_PLATFORMS,
+	VISIBLE_PUBLISHABLE_PLATFORMS,
 	isPublishablePlatform,
 } from "@/shared/platform-settings";
 import { PlatformLogo } from "@/react-app/components/PlatformBrand";
@@ -21,7 +21,7 @@ import type { PlatformPublishSettingsMap, PublishablePlatformType } from "@/shar
 import { isWechatFamilyPlatform, isXiaohongshuPlatform } from "@/shared/platform-settings";
 import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, QrCode, RefreshCw, Shield, ShieldCheck, ShieldX } from "lucide-react";
 
-const platformOptions: { value: PublishablePlatformType; label: string }[] = PUBLISHABLE_PLATFORMS.map((platform) => ({
+const platformOptions: { value: PublishablePlatformType; label: string }[] = VISIBLE_PUBLISHABLE_PLATFORMS.map((platform) => ({
 	value: platform,
 	label: getPlatformDisplayName(platform),
 }));

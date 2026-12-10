@@ -53,7 +53,7 @@ import {
 	formatDurationCompact,
 	getPublicationDurationMs,
 } from "@/react-app/utils/publish-analytics";
-import { PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
+import { VISIBLE_PUBLISHABLE_PLATFORMS, isHiddenUiPlatform } from "@/shared/platform-settings";
 import type { PublishablePlatformType } from "@/shared/types";
 
 interface DashboardProps {
@@ -156,10 +156,16 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
 			try {
 				const data = await getDashboardData();
 				if (cancelled) return;
-				setAccountStats(data.accountStats);
-				setAccounts(data.accounts);
-				setPublications(data.publications);
-				setTasks(data.tasks);
+				const visibleAccounts = data.accounts.filter((account) => !isHiddenUiPlatform(account.platform));
+				const visibleAccountIds = new Set(visibleAccounts.map((account) => account.id));
+				const visiblePublications = data.publications.filter((pub) => !isHiddenUiPlatform(pub.platform));
+				const visibleTasks = data.tasks.filter(
+					(task) => !task.accountConfigs.length || task.accountConfigs.some((cfg) => !isHiddenUiPlatform(cfg.platform)),
+				);
+				setAccountStats(data.accountStats.filter((stat) => visibleAccountIds.has(stat.accountId)));
+				setAccounts(visibleAccounts);
+				setPublications(visiblePublications);
+				setTasks(visibleTasks);
 			} catch (error) {
 				console.error("加载 Dashboard 核心数据失败", error);
 			} finally {
@@ -254,7 +260,7 @@ export function Dashboard({ articles, onNavigate }: DashboardProps) {
 
 	const platformFilterOptions: Array<{ value: PlatformFilter; label: string }> = [
 		{ value: "all", label: "全部" },
-		...PUBLISHABLE_PLATFORMS.map((platform) => ({ value: platform, label: getPlatformDisplayName(platform) })),
+		...VISIBLE_PUBLISHABLE_PLATFORMS.map((platform) => ({ value: platform, label: getPlatformDisplayName(platform) })),
 	];
 
 	const backupSummaryText = useMemo(() => {

@@ -34,6 +34,7 @@ import {
 import { DistributionInsights } from "@/react-app/components/DistributionInsights";
 import { PlatformBadge, PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
+import { isHiddenUiPlatform } from "@/shared/platform-settings";
 import type { Article } from "@/react-app/types";
 import type { ArticlePublication, PublishTask, PublishTaskStatus, PublishTaskStep } from "@/react-app/types/publications";
 
@@ -140,7 +141,11 @@ function getTaskProgress(task: PublishTask): { done: number; progress: number } 
 }
 
 function getUniquePlatforms(task: PublishTask): string[] {
-  return [...new Set(task.accountConfigs.map((item) => item.platform).filter(Boolean))];
+  return [...new Set(
+    task.accountConfigs
+      .map((item) => item.platform)
+      .filter((platform) => Boolean(platform) && !isHiddenUiPlatform(platform)),
+  )];
 }
 
 function getUniqueAccountIds(task: PublishTask): string[] {
@@ -193,8 +198,8 @@ export function DistributionStatus({ articles: providedArticles, initialTaskId, 
       if (allArticles) {
         setFetchedArticles(allArticles);
       }
-      setPublications(allPublications);
-      setAccounts(allAccounts);
+      setPublications(allPublications.filter((pub) => !isHiddenUiPlatform(pub.platform)));
+      setAccounts(allAccounts.filter((acc) => !isHiddenUiPlatform(acc.platform)));
     } catch (error) {
       console.error("加载分发统计元数据失败", error);
     } finally {
@@ -212,8 +217,11 @@ export function DistributionStatus({ articles: providedArticles, initialTaskId, 
       const offset = isAppend ? taskCountRef.current : 0;
       const taskList = await getPublishTasks(status, PAGE_SIZE, offset);
       setHasMore(taskList.length === PAGE_SIZE);
+      const visibleTaskList = taskList.filter(
+        (task) => !task.accountConfigs.length || task.accountConfigs.some((cfg) => !isHiddenUiPlatform(cfg.platform)),
+      );
       setTasks((prev) => {
-        const hydrated = hydrateTasks(taskList);
+        const hydrated = hydrateTasks(visibleTaskList);
         if (!isAppend) {
           taskCountRef.current = hydrated.length;
           return hydrated;
@@ -237,7 +245,7 @@ export function DistributionStatus({ articles: providedArticles, initialTaskId, 
     if (taskSteps[taskId]) return;
 
     try {
-      const steps = await getPublishTaskSteps(taskId);
+      const steps = (await getPublishTaskSteps(taskId)).filter((step) => !isHiddenUiPlatform(step.platform));
       setTaskSteps((prev) => ({
         ...prev,
         [taskId]: [...steps].sort((a, b) => a.stepNumber - b.stepNumber),

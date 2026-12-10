@@ -24,7 +24,8 @@ import { buildAccountAnalytics } from "@/react-app/utils/publish-analytics";
 import { Loader2, Plus, ShieldCheck, User } from "lucide-react";
 import { SectionCard } from "@/react-app/components/SectionCard";
 import {
-  PUBLISHABLE_PLATFORMS,
+  VISIBLE_PUBLISHABLE_PLATFORMS,
+  isHiddenUiPlatform,
   isPublishablePlatform,
   normalizePlatformPublishSettings,
 } from "@/shared/platform-settings";
@@ -34,7 +35,7 @@ import type { PlatformPublishSettingsMap } from "@/shared/types";
 
 const platformFilters: { value: PlatformType | "all"; label: string }[] = [
   { value: "all", label: "全部" },
-  ...PUBLISHABLE_PLATFORMS.map((platform) => ({
+  ...VISIBLE_PUBLISHABLE_PLATFORMS.map((platform) => ({
     value: platform,
     label: getPlatformDisplayName(platform),
   })),
@@ -72,10 +73,12 @@ export function PlatformAccountsPanel() {
         getAccountStatistics().catch(() => [] as AccountStatistics[]),
         getPublications().catch(() => [] as ArticlePublication[]),
       ]);
-      setAccounts(data);
+      const visibleAccounts = data.filter((item) => !isHiddenUiPlatform(item.platform));
+      const visibleAccountIds = new Set(visibleAccounts.map((item) => item.id));
+      setAccounts(visibleAccounts);
       setPlatformSettings(normalizePlatformPublishSettings(settings));
-      setAccountStats(stats);
-      setPublications(pubs);
+      setAccountStats(stats.filter((item) => visibleAccountIds.has(item.accountId)));
+      setPublications(pubs.filter((item) => !isHiddenUiPlatform(item.platform)));
     } catch (error) {
       console.error("获取平台账号失败", error);
     } finally {

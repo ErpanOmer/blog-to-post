@@ -1,9 +1,9 @@
 import type { Article, PlatformType } from "@/react-app/types";
 import type { ArticlePublication } from "@/react-app/types/publications";
-import { isPublishablePlatform, isWechatFamilyPlatform } from "@/shared/platform-settings";
+import { isHiddenUiPlatform, isPublishablePlatform, isWechatFamilyPlatform } from "@/shared/platform-settings";
 
 export function isKnownPublishablePlatform(platform: PlatformType): platform is Exclude<PlatformType, ""> {
-	return Boolean(platform) && isPublishablePlatform(platform);
+	return Boolean(platform) && isPublishablePlatform(platform) && !isHiddenUiPlatform(platform);
 }
 
 /**

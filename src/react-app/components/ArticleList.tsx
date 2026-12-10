@@ -7,7 +7,7 @@ import type { ArticlePublication } from "@/react-app/types/publications";
 import { ArticlePublicationStatus } from "./ArticlePublicationStatus";
 import { PlatformBadge } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
-import { PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
+import { VISIBLE_PUBLISHABLE_PLATFORMS, isHiddenUiPlatform } from "@/shared/platform-settings";
 import {
   buildArticlePlatformCounts,
   filterArticlesByPlatforms,
@@ -104,27 +104,32 @@ export function ArticleList({
   const [sortValue, setSortValue] = useState<SortValue>("createdAt:desc");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
+  const visiblePublicationHistory = useMemo(
+    () => publicationHistory.filter((pub) => !isHiddenUiPlatform(pub.platform)),
+    [publicationHistory],
+  );
+
   const publicationsByArticleId = useMemo(() => {
     const map = new Map<string, ArticlePublication[]>();
-    publicationHistory.forEach((publication) => {
+    visiblePublicationHistory.forEach((publication) => {
       const current = map.get(publication.articleId) ?? [];
       current.push(publication);
       map.set(publication.articleId, current);
     });
     return map;
-  }, [publicationHistory]);
+  }, [visiblePublicationHistory]);
 
   const platformOptions = useMemo(() => {
-    const counts = buildArticlePlatformCounts(articles, publicationHistory);
+    const counts = buildArticlePlatformCounts(articles, visiblePublicationHistory);
 
-    return PUBLISHABLE_PLATFORMS
+    return VISIBLE_PUBLISHABLE_PLATFORMS
       .map((platform) => ({
         platform,
         label: getPlatformDisplayName(platform),
         count: counts.get(platform) ?? 0,
       }))
       .filter((item) => item.count > 0);
-  }, [articles, publicationHistory]);
+  }, [articles, visiblePublicationHistory]);
 
   const availablePlatformSet = useMemo(
     () => new Set(platformOptions.map((item) => item.platform)),
@@ -143,13 +148,13 @@ export function ArticleList({
   const filteredArticles = useMemo(() => {
     const filtered = filterArticlesByPlatforms(
       articles,
-      publicationHistory,
+      visiblePublicationHistory,
       effectiveSelectedPlatforms,
       publicationsByArticleId,
     );
 
     return [...filtered].sort((a, b) => compareArticles(a, b, sortValue));
-  }, [articles, effectiveSelectedPlatforms, publicationHistory, publicationsByArticleId, sortValue]);
+  }, [articles, effectiveSelectedPlatforms, visiblePublicationHistory, publicationsByArticleId, sortValue]);
 
   const visibleArticles = useMemo(
     () => filteredArticles.slice(0, visibleCount),

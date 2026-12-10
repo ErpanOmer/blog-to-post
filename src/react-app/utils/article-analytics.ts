@@ -1,7 +1,7 @@
 import type { Article } from "@/react-app/types";
 import type { ArticlePublication } from "@/react-app/types/publications";
 import type { PublishablePlatformType } from "@/shared/types";
-import { PLATFORM_DISPLAY_NAMES, PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
+import { PLATFORM_DISPLAY_NAMES, VISIBLE_PUBLISHABLE_PLATFORMS } from "@/shared/platform-settings";
 import {
 	buildArticlePlatformCounts,
 	isKnownPublishablePlatform,
@@ -165,7 +165,7 @@ export function buildArticleAnalytics(
 		: 0;
 
 	const platformCounts = buildArticlePlatformCounts(articles, publications);
-	const platformCoverage: ArticlePlatformCoverageRow[] = PUBLISHABLE_PLATFORMS
+	const platformCoverage: ArticlePlatformCoverageRow[] = VISIBLE_PUBLISHABLE_PLATFORMS
 		.map((platform) => {
 			const count = platformCounts.get(platform) ?? 0;
 			return {
