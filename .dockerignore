@@ -11,5 +11,6 @@ dist
 .zcode
 .claude
 relay
+xhs-browser
 *.log
 deployment-artifacts

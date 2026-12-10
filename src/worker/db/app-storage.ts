@@ -103,6 +103,14 @@ export async function putStoredText(
 	await putStoredBytes(db, kind, key, new TextEncoder().encode(value), options);
 }
 
+export async function deleteStoredEntry(
+	db: D1Database,
+	kind: StorageKind,
+	key: string,
+): Promise<void> {
+	await db.prepare("DELETE FROM app_storage_entries WHERE kind = ? AND key = ?").bind(kind, key).run();
+}
+
 const unifiedStorageDatabases = new WeakSet<D1Database>();
 
 export async function isUnifiedStorage(db: D1Database): Promise<boolean> {

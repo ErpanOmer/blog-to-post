@@ -7,7 +7,7 @@ export const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, '.wr
 
 export function runtimeOptions(backupControl) {
   const bindings = { ...workerConfig.vars };
-  for (const key of ['ENVIRONMENT', 'ENCRYPTION_KEY', 'WEBSITE_BASE_URL', 'WEBSITE_ADMIN_TOKEN', 'WECHAT_RELAY_BASE_URL', 'WECHAT_RELAY_API_KEY']) {
+  for (const key of ['ENVIRONMENT', 'ENCRYPTION_KEY', 'WEBSITE_BASE_URL', 'WEBSITE_ADMIN_TOKEN', 'WECHAT_RELAY_BASE_URL', 'WECHAT_RELAY_API_KEY', 'XHS_BROWSER_BASE_URL', 'XHS_BROWSER_API_KEY']) {
     if (process.env[key] !== undefined) bindings[key] = process.env[key];
   }
   return {

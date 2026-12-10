@@ -25,11 +25,14 @@ export BLOG_BIND_IP="${BLOG_BIND_IP:-127.0.0.1}"
 export BLOG_PORT="${BLOG_PORT:-18473}"
 export BLOG_ENV_FILE="$base/shared/runtime.env" BLOG_DATA_DIR="$data"
 export BLOG_IMAGE="blog-to-post:$revision"
+export XHS_BROWSER_IMAGE="blog-to-post-xhs-browser:$revision"
 export DEPLOY_REVISION="$revision"
 previous=$(readlink -f "$base/current" || true)
 previous_image=$(cat "$base/shared/current-image" 2>/dev/null || true)
+previous_xhs_image=$(cat "$base/shared/current-xhs-image" 2>/dev/null || true)
 cd "$release"
 docker build --label "org.opencontainers.image.revision=$revision" -t "$BLOG_IMAGE" .
+docker build --label "org.opencontainers.image.revision=$revision" -t "$XHS_BROWSER_IMAGE" ./xhs-browser
 backup="${BLOG_BACKUP_DIR:-/srv/data/backups/blog-to-post}/$(date -u +%Y%m%dT%H%M%SZ)-$revision.tar.gz"
 snapshot_ready=false
 restore_previous() {
@@ -44,13 +47,14 @@ restore_previous() {
   fi
   if [[ -n "$previous_image" && -f "$previous/compose.yaml" ]]; then
     export BLOG_IMAGE="$previous_image"
+    export XHS_BROWSER_IMAGE="${previous_xhs_image:-blog-to-post-xhs-browser:local}"
     export DEPLOY_REVISION="$(basename "$previous")"
     docker compose -f "$previous/compose.yaml" up -d --no-build --wait --wait-timeout 120 || true
   fi
   exit 1
 }
 if [[ -n "$previous_image" && -f "$previous/compose.yaml" ]]; then
-  BLOG_IMAGE="$previous_image" docker compose -f "$previous/compose.yaml" stop --timeout 300
+  BLOG_IMAGE="$previous_image" XHS_BROWSER_IMAGE="${previous_xhs_image:-blog-to-post-xhs-browser:local}" docker compose -f "$previous/compose.yaml" stop --timeout 300
 fi
 trap restore_previous ERR
 tar -czf "$backup.partial" -C "$data" .
@@ -60,6 +64,7 @@ docker compose -f "$release/compose.yaml" up -d --no-build --wait --wait-timeout
 curl --fail --silent --show-error --max-time 15 "http://${BLOG_BIND_IP:-127.0.0.1}:${BLOG_PORT:-18473}/__health"
 ln -sfn "$release" "$base/current"
 printf '%s\n' "$BLOG_IMAGE" > "$base/shared/current-image"
+printf '%s\n' "$XHS_BROWSER_IMAGE" > "$base/shared/current-xhs-image"
 printf '%s\n' "$revision" > "$base/shared/current-revision"
 trap - ERR
 echo "Deployment healthy: $revision"

@@ -41,4 +41,6 @@ export interface Env {
 	WEBSITE_ADMIN_TOKEN?: string;
 	WECHAT_RELAY_BASE_URL?: string;
 	WECHAT_RELAY_API_KEY?: string;
+	XHS_BROWSER_BASE_URL?: string;
+	XHS_BROWSER_API_KEY?: string;
 }

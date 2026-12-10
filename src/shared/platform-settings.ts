@@ -15,6 +15,7 @@ export const PUBLISHABLE_PLATFORMS = [
 	"segmentfault",
 	"51cto",
 	"website",
+	"xiaohongshu",
 ] as const satisfies readonly PublishablePlatformType[];
 
 export const PLATFORM_DISPLAY_NAMES: Record<PublishablePlatformType, string> = {
@@ -27,6 +28,7 @@ export const PLATFORM_DISPLAY_NAMES: Record<PublishablePlatformType, string> = {
 	segmentfault: "SegmentFault",
 	"51cto": "51CTO",
 	website: "个人网站",
+	xiaohongshu: "小红书",
 };
 
 export const PLATFORM_SHORT_ICONS: Record<PublishablePlatformType, string> = {
@@ -39,12 +41,17 @@ export const PLATFORM_SHORT_ICONS: Record<PublishablePlatformType, string> = {
 	segmentfault: "S",
 	"51cto": "51",
 	website: "站",
+	xiaohongshu: "红",
 };
 
 // Both platforms share the appId/appSecret credential form and the WeChat-specific
 // publish behaviors; wechat_v2 only routes API calls through the fixed-egress relay.
 export function isWechatFamilyPlatform(platform: PlatformType | string): platform is "wechat" | "wechat_v2" {
 	return platform === "wechat" || platform === "wechat_v2";
+}
+
+export function isXiaohongshuPlatform(platform: PlatformType | string): platform is "xiaohongshu" {
+	return platform === "xiaohongshu";
 }
 
 export function createDefaultPlatformPublishSetting(
@@ -57,6 +64,7 @@ export function createDefaultPlatformPublishSetting(
 		useCoverImageAsHeader: false,
 		headerSlot: "",
 		footerSlot: "",
+		...(platform === "xiaohongshu" ? { aiPrompt: "" } : {}),
 	};
 }
 
@@ -91,6 +99,8 @@ export function normalizePlatformPublishSettings(input?: unknown): PlatformPubli
 			useCoverImageAsHeader: normalizeBoolean(current.useCoverImageAsHeader, false),
 			headerSlot: normalizeString(current.headerSlot),
 			footerSlot: normalizeString(current.footerSlot),
+			...(platform === "xiaohongshu" ? { aiPrompt: normalizeString(current.aiPrompt) } : {}),
+			...(typeof current.defaultAiPrompt === "string" ? { defaultAiPrompt: current.defaultAiPrompt } : {}),
 		};
 	}
 

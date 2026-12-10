@@ -10,7 +10,7 @@ import type {
 import type { Env, PlatformType } from "@/worker/types";
 import type { AccountService, PublishTraceEvent } from "@/worker/accounts/types";
 import { getAccountService } from "@/worker/accounts";
-import { isWechatFamilyPlatform } from "@/shared/platform-settings";
+import { isWechatFamilyPlatform, isXiaohongshuPlatform } from "@/shared/platform-settings";
 import { getPlatformAccount } from "@/worker/db/platform-accounts";
 import { getArticle } from "@/worker/db/articles";
 import {
@@ -848,6 +848,7 @@ export async function executePublishTask(
 								service.setPublishTraceLogger(pushAdapterTrace);
 							}
 							service.setPublishImageRuntime?.(publishImageRuntime);
+							service.setDraftOnlyMode?.(accountConfig.draftOnly);
 							return {
 								value: service,
 								outputData: {
@@ -896,8 +897,13 @@ export async function executePublishTask(
 					draftHtmlContent = draftOutput.htmlContent;
 
 					// For WeChat accounts that cannot call formal publish API,
-					// keep draft URL as the frontend jump link for manual publish.
-					if (isWechatFamilyPlatform(accountConfig.platform) && draftUrl) {
+					// and Xiaohongshu draftOnly (private note) mode, keep draft URL
+					// as the frontend jump link.
+					if (
+						(isWechatFamilyPlatform(accountConfig.platform)
+							|| (isXiaohongshuPlatform(accountConfig.platform) && accountConfig.draftOnly))
+						&& draftUrl
+					) {
 						publishedUrl = draftUrl;
 					}
 

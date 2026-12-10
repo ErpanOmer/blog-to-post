@@ -24,7 +24,13 @@ import type {
 	PublishTaskResponse,
 	PublishTaskStatusResponse
 } from "./types/publications";
-import type { PlatformPublishSettingsMap, PublishablePlatformType } from "@/shared/types";
+import type {
+	PlatformPublishSettingsMap,
+	PublishablePlatformType,
+	XiaohongshuAdaptResult,
+	XiaohongshuCardPack,
+	XiaohongshuCardThemeId,
+} from "@/shared/types";
 export type { PlatformType };
 
 const jsonHeaders = {
@@ -901,6 +907,102 @@ export async function updateWebsiteSlugSettings(payload: Partial<WebsiteSlugSett
 			method: "PUT",
 			headers: jsonHeaders,
 			body: JSON.stringify(payload),
+		}),
+	);
+}
+
+export interface XiaohongshuQrCodeSession {
+	sessionId: string;
+	qrId: string;
+	url: string;
+	qrImageDataUrl?: string;
+	expiresAt: number;
+}
+
+export interface XiaohongshuQrPollResponse {
+	status: "waiting" | "scanned" | "confirmed" | "expired";
+	message: string;
+	authToken?: string;
+	accountInfo?: {
+		id: string;
+		name: string;
+		avatar?: string;
+	};
+}
+
+export async function createXiaohongshuQrCode(): Promise<XiaohongshuQrCodeSession> {
+	return parseJson<XiaohongshuQrCodeSession>(
+		await fetch("/api/accounts/xiaohongshu/qrcode", {
+			method: "POST",
+			headers: jsonHeaders,
+			body: "{}",
+		}),
+	);
+}
+
+export async function pollXiaohongshuQrStatus(
+	sessionId: string,
+	signal?: AbortSignal,
+): Promise<XiaohongshuQrPollResponse> {
+	return parseJson<XiaohongshuQrPollResponse>(
+		await fetch(`/api/accounts/xiaohongshu/qrcode/${encodeURIComponent(sessionId)}/status`, {
+			cache: "no-store",
+			signal,
+		}),
+	);
+}
+
+export async function adaptArticleForXiaohongshu(payload: {
+	articleId?: string;
+	title: string;
+	content: string;
+	summary?: string | null;
+	tags?: string[] | null;
+}): Promise<XiaohongshuAdaptResult> {
+	return parseJson<XiaohongshuAdaptResult>(
+		await fetch("/api/articles/xiaohongshu-adapt", {
+			method: "POST",
+			headers: jsonHeaders,
+			body: JSON.stringify(payload),
+		}),
+	);
+}
+
+export async function getXiaohongshuPack(articleId: string): Promise<XiaohongshuCardPack | null> {
+	const result = await parseJson<{ pack: XiaohongshuCardPack | null }>(
+		await fetch(`/api/articles/${encodeURIComponent(articleId)}/xiaohongshu-pack`, {
+			cache: "no-store",
+		}),
+	);
+	return result.pack ?? null;
+}
+
+export async function saveXiaohongshuPack(
+	articleId: string,
+	payload: {
+		title: string;
+		body: string;
+		tags: string[];
+		cardMarkdown: string;
+		themeId: XiaohongshuCardThemeId;
+		sourceMode: "md2card" | "ai_md2card" | "article_images";
+		cardImagesBase64?: string[];
+	},
+): Promise<XiaohongshuCardPack> {
+	const result = await parseJson<{ pack: XiaohongshuCardPack }>(
+		await fetch(`/api/articles/${encodeURIComponent(articleId)}/xiaohongshu-pack`, {
+			method: "PUT",
+			headers: jsonHeaders,
+			body: JSON.stringify(payload),
+		}),
+	);
+	return result.pack;
+}
+
+export async function deleteXiaohongshuPack(articleId: string): Promise<void> {
+	await parseJson<{ success: boolean }>(
+		await fetch(`/api/articles/${encodeURIComponent(articleId)}/xiaohongshu-pack`, {
+			method: "DELETE",
 		}),
 	);
 }

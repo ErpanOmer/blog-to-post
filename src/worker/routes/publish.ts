@@ -48,7 +48,7 @@ const app = new Hono<{ Bindings: Env }>();
 
 const allowedTaskStatuses: PublishTaskStatus[] = ["pending", "processing", "completed", "failed", "cancelled"];
 const allowedPublicationStatuses: PublicationStatus[] = ["pending", "draft_created", "publishing", "published", "failed", "cancelled"];
-const allowedPlatforms: PlatformType[] = ["juejin", "zhihu", "wechat", "wechat_v2", "csdn", "cnblogs", "segmentfault", "51cto", "website", ""];
+const allowedPlatforms: PlatformType[] = ["juejin", "zhihu", "wechat", "wechat_v2", "csdn", "cnblogs", "segmentfault", "51cto", "website", "xiaohongshu", ""];
 
 const PUBLISH_TASK_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 let lastPublishTaskPruneAt = 0;

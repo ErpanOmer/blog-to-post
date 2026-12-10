@@ -117,7 +117,7 @@ export function PlatformAccountsPanel() {
       return true;
     } catch (error) {
       console.error("创建账号失败", error);
-      toast.error("创建失败，请稍后重试");
+      toast.error(error instanceof Error && error.message ? error.message : "创建失败，请稍后重试");
       return false;
     }
   };
@@ -149,7 +149,7 @@ export function PlatformAccountsPanel() {
       return true;
     } catch (error) {
       console.error("更新账号失败", error);
-      toast.error("保存失败，请稍后重试");
+      toast.error(error instanceof Error && error.message ? error.message : "保存失败，请稍后重试");
       return false;
     }
   };

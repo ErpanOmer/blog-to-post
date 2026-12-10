@@ -103,6 +103,16 @@ export const PLATFORM_BRANDS: Record<PublishablePlatformType, PlatformBrandTone>
 		logoTextClass: "text-white",
 		ringClass: "ring-orange-100",
 	},
+	xiaohongshu: {
+		label: PLATFORM_DISPLAY_NAMES.xiaohongshu,
+		shortName: PLATFORM_SHORT_ICONS.xiaohongshu,
+		textClass: "text-rose-700",
+		softClass: "bg-rose-50 text-rose-700 border-rose-200/70",
+		badgeClass: "border-rose-200 bg-rose-50 text-rose-700",
+		logoClass: "bg-rose-500",
+		logoTextClass: "text-white",
+		ringClass: "ring-rose-100",
+	},
 };
 
 export function getPlatformDisplayName(platform: PlatformType | string): string {

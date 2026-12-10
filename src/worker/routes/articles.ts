@@ -26,6 +26,14 @@ import { extractStringArray, safeParseJson } from "@/worker/utils/json-parser";
 import { pickFirstLine } from "@/worker/utils/text";
 import { normalizeMarkdownImageSyntax } from "@/shared/markdown-normalize";
 import { getPromptTemplate } from "@/worker/services/prompts";
+import {
+	adaptArticleForXiaohongshu,
+	deleteXiaohongshuPack,
+	getXiaohongshuCardImageBytes,
+	getXiaohongshuPack,
+	saveXiaohongshuPack,
+	type SaveXiaohongshuPackInput,
+} from "@/worker/services/xiaohongshu-pack";
 
 import titleUserPromptTplRaw from "@/worker/prompts/generate-title-user-prompt.txt?raw";
 
@@ -235,6 +243,44 @@ app.post("/generate-cover", async (c) => {
 	const coverRaw = await provider.generateImage(await getPromptTemplate(c.env, "cover"), userPrompt);
 	const coverImage = pickFirstLine(coverRaw) || fallbackCover;
 	return c.json({ coverImage });
+});
+
+// Generate Xiaohongshu title/body/tags/cardMarkdown via existing AI (with deterministic fallback)
+app.post("/xiaohongshu-adapt", async (c) => {
+	const payload = (await c.req.json().catch(() => null)) as {
+		articleId?: string;
+		title?: string;
+		content?: string;
+		summary?: string | null;
+		tags?: string[] | null;
+	} | null;
+
+	let title = payload?.title ?? "";
+	let content = payload?.content ?? "";
+	let summary = payload?.summary ?? null;
+	let tags = payload?.tags ?? null;
+
+	if ((!title.trim() || !content.trim()) && payload?.articleId?.trim()) {
+		const loaded = await getArticle(c.env.DB, payload.articleId.trim());
+		if (loaded) {
+			title = title.trim() ? title : loaded.title;
+			content = content.trim() ? content : loaded.content;
+			summary = summary ?? loaded.summary ?? null;
+			tags = tags ?? loaded.tags ?? null;
+		}
+	}
+
+	if (!title.trim() && !content.trim()) {
+		return c.json({ message: "title or content is required" }, 400);
+	}
+
+	const adapted = await adaptArticleForXiaohongshu(c.env, {
+		title,
+		content,
+		summary,
+		tags,
+	});
+	return c.json(adapted);
 });
 
 // Get single article
@@ -458,6 +504,12 @@ function hasExpectedPublicationUrlShape(platform: PlatformType, rawUrl: string):
 			return host.endsWith("mp.weixin.qq.com") && pathname.startsWith("/s");
 		case "wechat_v2":
 			return host.endsWith("mp.weixin.qq.com") && pathname.startsWith("/s");
+		case "xiaohongshu":
+			return host.endsWith("xiaohongshu.com") && (
+				pathname.startsWith("/explore/")
+				|| pathname.startsWith("/discovery/item/")
+				|| pathname.startsWith("/new/note-manager")
+			);
 		default:
 			return true;
 	}
@@ -532,6 +584,10 @@ function restoreKnownPublishedUrlSync(publication: ArticlePublication): string |
 			return `https://juejin.cn/post/${publishId}`;
 		case "segmentfault":
 			return `https://segmentfault.com/a/${publishId}`;
+		case "xiaohongshu":
+			return /^[a-f0-9]{24}$/i.test(publishId)
+				? `https://www.xiaohongshu.com/explore/${publishId}`
+				: null;
 		default:
 			return null;
 	}
@@ -786,6 +842,53 @@ app.post("/:id/publications/validate-links", async (c) => {
 		const message = error instanceof Error ? error.message : "failed to validate publication links";
 		return c.json({ message }, 500);
 	}
+});
+
+// Xiaohongshu 3:4 card pack endpoints
+app.get("/:id/xiaohongshu-pack", async (c) => {
+	const pack = await getXiaohongshuPack(c.env, c.req.param("id"));
+	return c.json({ pack });
+});
+
+app.put("/:id/xiaohongshu-pack", async (c) => {
+	const articleId = c.req.param("id");
+	const article = await getArticle(c.env.DB, articleId);
+	if (!article) {
+		return c.json({ message: "article not found" }, 404);
+	}
+	const payload = (await c.req.json().catch(() => null)) as SaveXiaohongshuPackInput | null;
+	if (!payload || typeof payload !== "object") {
+		return c.json({ message: "invalid payload" }, 400);
+	}
+	try {
+		const pack = await saveXiaohongshuPack(c.env, articleId, payload);
+		return c.json({ pack });
+	} catch (error) {
+		return c.json(
+			{ message: error instanceof Error ? error.message : "保存小红书图卡素材失败" },
+			400,
+		);
+	}
+});
+
+app.get("/:id/xiaohongshu-pack/cards/:index", async (c) => {
+	const index = Number.parseInt(c.req.param("index"), 10);
+	const image = await getXiaohongshuCardImageBytes(c.env, c.req.param("id"), index);
+	if (!image) {
+		return c.json({ message: "card image not found" }, 404);
+	}
+	return new Response(new Uint8Array(image.bytes), {
+		status: 200,
+		headers: {
+			"Content-Type": image.mimeType,
+			"Cache-Control": "no-store",
+		},
+	});
+});
+
+app.delete("/:id/xiaohongshu-pack", async (c) => {
+	await deleteXiaohongshuPack(c.env, c.req.param("id"));
+	return c.json({ success: true });
 });
 
 export default app;

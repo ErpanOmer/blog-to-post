@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { openLocalConfig, sealLocalConfig } from './backup-crypto.mjs';
 
-export const ENV_KEYS = ['ENCRYPTION_KEY', 'ENVIRONMENT', 'WEBSITE_BASE_URL', 'WEBSITE_ADMIN_TOKEN', 'WECHAT_RELAY_BASE_URL', 'WECHAT_RELAY_API_KEY'];
+export const ENV_KEYS = ['ENCRYPTION_KEY', 'ENVIRONMENT', 'WEBSITE_BASE_URL', 'WEBSITE_ADMIN_TOKEN', 'WECHAT_RELAY_BASE_URL', 'WECHAT_RELAY_API_KEY', 'XHS_BROWSER_BASE_URL', 'XHS_BROWSER_API_KEY'];
 
 function validateRuntime(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !/^[a-f0-9]{64}$/i.test(value.ENCRYPTION_KEY ?? '')) {

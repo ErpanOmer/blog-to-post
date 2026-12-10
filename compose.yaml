@@ -16,6 +16,10 @@ services:
       HOST: 0.0.0.0
       PORT: 18473
       DEPLOY_REVISION: ${DEPLOY_REVISION:-local}
+      XHS_BROWSER_BASE_URL: http://xhs-browser:18474
+    depends_on:
+      xhs-browser:
+        condition: service_started
     dns:
       - 223.5.5.5
       - 119.29.29.29
@@ -33,6 +37,33 @@ services:
     mem_limit: 1536m
     cpus: 2
     stop_grace_period: 5m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  xhs-browser:
+    image: ${XHS_BROWSER_IMAGE:-blog-to-post-xhs-browser:local}
+    build: ./xhs-browser
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 18474
+      XHS_BROWSER_API_KEY: ${XHS_BROWSER_API_KEY:-}
+    dns:
+      - 223.5.5.5
+      - 119.29.29.29
+    shm_size: 512m
+    mem_limit: 1536m
+    cpus: 2
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
     logging:
       driver: json-file
       options:

@@ -1,6 +1,30 @@
-export type PlatformType = "juejin" | "zhihu" | "wechat" | "wechat_v2" | "csdn" | "cnblogs" | "segmentfault" | "51cto" | "website" | "";
+export type PlatformType = "juejin" | "zhihu" | "wechat" | "wechat_v2" | "csdn" | "cnblogs" | "segmentfault" | "51cto" | "website" | "xiaohongshu" | "";
 export type ArticleStatus = "draft" | "reviewed" | "scheduled" | "published" | "failed";
 export type PromptKey = "title" | "content" | "summary" | "tags" | "cover";
+
+export type XiaohongshuCardThemeId = "editorial" | "minimal-mono" | "fresh-notes" | "tech-pulse";
+
+export interface XiaohongshuAdaptResult {
+    title: string;
+    body: string;
+    tags: string[];
+    cardMarkdown: string;
+    usedAI: boolean;
+    fallbackReason?: string;
+}
+
+export interface XiaohongshuCardPack {
+    articleId: string;
+    title: string;
+    body: string;
+    tags: string[];
+    cardMarkdown: string;
+    themeId: XiaohongshuCardThemeId;
+    sourceMode: "md2card" | "ai_md2card" | "article_images";
+    cardCount: number;
+    cardImageUrls: string[];
+    updatedAt: number;
+}
 
 export interface PublishContentSlots {
     useCoverImageAsHeader?: boolean;
@@ -21,6 +45,8 @@ export interface PlatformPublishSetting {
     useCoverImageAsHeader: boolean;
     headerSlot: string;
     footerSlot: string;
+    aiPrompt?: string;
+    defaultAiPrompt?: string;
 }
 
 export type PlatformPublishSettingsMap = Record<PublishablePlatformType, PlatformPublishSetting>;

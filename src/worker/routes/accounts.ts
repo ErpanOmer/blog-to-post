@@ -16,6 +16,11 @@ import {
     testAccountImageUpload,
 } from "@/worker/services/account-image-test";
 import { ImagePipelineError, sanitizeImageErrorMessage } from "@/worker/utils/media";
+import {
+    createXiaohongshuQrSession,
+    pollXiaohongshuQrSession,
+} from "@/worker/services/xiaohongshu-auth";
+import { XiaohongshuApiError } from "@/worker/utils/xiaohongshu-client";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -108,6 +113,37 @@ app.get("/", async (c) => {
     const includeToken = includeTokenParam !== "0" && includeTokenParam !== "false";
     const accounts = await listPlatformAccounts(c.env.DB, platform, c.env.ENCRYPTION_KEY, { includeToken });
     return c.json(accounts);
+});
+
+// Xiaohongshu QR code login endpoints (registered BEFORE /:id to prevent route shadowing)
+app.post("/xiaohongshu/qrcode", async (c) => {
+    const platformSettings = await getPlatformPublishSettings(c.env);
+    if (platformSettings.xiaohongshu?.enabled === false) {
+        return c.json({ message: "小红书平台已在全局设置中禁用" }, 403);
+    }
+    try {
+        const session = await createXiaohongshuQrSession(c.env);
+        return c.json(session);
+    } catch (error) {
+        const status = error instanceof XiaohongshuApiError && error.isRiskControl ? 429 : 502;
+        return c.json(
+            { message: error instanceof Error ? error.message : "生成小红书登录二维码失败" },
+            status,
+        );
+    }
+});
+
+app.get("/xiaohongshu/qrcode/:sessionId/status", async (c) => {
+    try {
+        const result = await pollXiaohongshuQrSession(c.env, c.req.param("sessionId"));
+        return c.json(result);
+    } catch (error) {
+        const status = error instanceof XiaohongshuApiError && error.isRiskControl ? 429 : 502;
+        return c.json(
+            { message: error instanceof Error ? error.message : "轮询小红书扫码状态失败" },
+            status,
+        );
+    }
 });
 
 // Get single account

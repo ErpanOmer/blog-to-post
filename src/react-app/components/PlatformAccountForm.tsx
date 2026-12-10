@@ -1,5 +1,11 @@
-﻿import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { PlatformAccount, PlatformType } from "@/react-app/api";
+﻿import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import QRCode from "qrcode";
+import {
+	createXiaohongshuQrCode,
+	pollXiaohongshuQrStatus,
+	type PlatformAccount,
+	type PlatformType,
+} from "@/react-app/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,8 +18,8 @@ import {
 import { PlatformLogo } from "@/react-app/components/PlatformBrand";
 import { getPlatformDisplayName } from "@/react-app/components/platform-brand-data";
 import type { PlatformPublishSettingsMap, PublishablePlatformType } from "@/shared/types";
-import { isWechatFamilyPlatform } from "@/shared/platform-settings";
-import { Eye, EyeOff, Loader2, Shield, ShieldCheck, ShieldX } from "lucide-react";
+import { isWechatFamilyPlatform, isXiaohongshuPlatform } from "@/shared/platform-settings";
+import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, QrCode, RefreshCw, Shield, ShieldCheck, ShieldX } from "lucide-react";
 
 const platformOptions: { value: PublishablePlatformType; label: string }[] = PUBLISHABLE_PLATFORMS.map((platform) => ({
 	value: platform,
@@ -118,12 +124,21 @@ export function PlatformAccountForm({
 	const [saving, setSaving] = useState(false);
 	const [verifying, setVerifying] = useState(false);
 	const [formError, setFormError] = useState("");
+	const [xhsAuthMode, setXhsAuthMode] = useState<"qrcode" | "cookie">("qrcode");
+	const [qrLoading, setQrLoading] = useState(false);
+	const [qrSessionId, setQrSessionId] = useState<string | null>(null);
+	const [qrImageDataUrl, setQrImageDataUrl] = useState<string | null>(null);
+	const [qrStatus, setQrStatus] = useState<"idle" | "waiting" | "scanned" | "confirmed" | "expired" | "error">("idle");
+	const [qrMessage, setQrMessage] = useState("");
+	const [qrAccountInfo, setQrAccountInfo] = useState<{ id: string; name: string; avatar?: string } | null>(null);
+	const qrPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const isEditing = !!account;
 	const readOnly = Boolean(account && isPlatformDisabled(account.platform, platformSettings));
 	const isPlatformLocked = isEditing || readOnly;
 	const isWechatPlatform = isWechatFamilyPlatform(formData.platform);
 	const isWebsitePlatform = formData.platform === "website";
+	const isXiaohongshu = isXiaohongshuPlatform(formData.platform);
 	const enabledPlatformOptions = useMemo(
 		() => platformOptions.filter((option) => platformSettings?.[option.value]?.enabled !== false),
 		[platformSettings],
@@ -164,7 +179,106 @@ export function PlatformAccountForm({
 		}
 
 		setFormError("");
+		setXhsAuthMode("qrcode");
+		setQrSessionId(null);
+		setQrImageDataUrl(null);
+		setQrStatus("idle");
+		setQrMessage("");
+		setQrAccountInfo(null);
 	}, [account, open]);
+
+	const clearQrPollTimer = useCallback(() => {
+		if (qrPollTimerRef.current) {
+			clearTimeout(qrPollTimerRef.current);
+			qrPollTimerRef.current = null;
+		}
+	}, []);
+
+	const handleGenerateXhsQr = useCallback(async () => {
+		if (readOnly) return;
+		clearQrPollTimer();
+		setQrLoading(true);
+		setQrStatus("idle");
+		setQrMessage("正在生成小红书登录二维码...");
+		setQrAccountInfo(null);
+		setFormError("");
+		try {
+			const session = await createXiaohongshuQrCode();
+			const dataUrl = session.qrImageDataUrl
+				? session.qrImageDataUrl
+				: await QRCode.toDataURL(session.url, {
+					width: 208,
+					margin: 2,
+					color: { dark: "#0A0A0A", light: "#FFFFFF" },
+				});
+			setQrSessionId(session.sessionId);
+			setQrImageDataUrl(dataUrl);
+			setQrStatus("waiting");
+			setQrMessage("请打开小红书 App 扫一扫");
+		} catch (error) {
+			setQrSessionId(null);
+			setQrImageDataUrl(null);
+			setQrStatus("error");
+			setQrMessage(error instanceof Error ? error.message : "生成二维码失败，请重试或切换手动粘贴 Cookie");
+		} finally {
+			setQrLoading(false);
+		}
+	}, [clearQrPollTimer, readOnly]);
+
+	useEffect(() => {
+		if (!open || !isXiaohongshu || xhsAuthMode !== "qrcode" || !qrSessionId) {
+			clearQrPollTimer();
+			return;
+		}
+		if (qrStatus !== "waiting" && qrStatus !== "scanned") {
+			clearQrPollTimer();
+			return;
+		}
+
+		let cancelled = false;
+		const controller = new AbortController();
+
+		const pollOnce = async () => {
+			try {
+				const result = await pollXiaohongshuQrStatus(qrSessionId, controller.signal);
+				if (cancelled) return;
+
+				if (result.status === "confirmed" && result.authToken) {
+					setQrStatus("confirmed");
+					setQrMessage(result.message || "扫码登录成功");
+					setQrAccountInfo(result.accountInfo ?? null);
+					setFormData((prev) => ({
+						...prev,
+						authToken: result.authToken ?? prev.authToken,
+						description: prev.description || (result.accountInfo?.name ? `小红书账号：${result.accountInfo.name}` : prev.description),
+					}));
+					return;
+				}
+
+				if (result.status === "expired") {
+					setQrStatus("expired");
+					setQrMessage(result.message || "二维码已过期，请刷新重试");
+					return;
+				}
+
+				setQrStatus(result.status === "scanned" ? "scanned" : "waiting");
+				setQrMessage(result.message);
+				qrPollTimerRef.current = setTimeout(() => void pollOnce(), 3000);
+			} catch (error) {
+				if (cancelled || (error instanceof DOMException && error.name === "AbortError")) return;
+				setQrStatus("error");
+				setQrMessage(error instanceof Error ? error.message : "轮询扫码状态失败，请刷新二维码或改用手动 Cookie");
+			}
+		};
+
+		qrPollTimerRef.current = setTimeout(() => void pollOnce(), 3000);
+
+		return () => {
+			cancelled = true;
+			controller.abort();
+			clearQrPollTimer();
+		};
+	}, [clearQrPollTimer, isXiaohongshu, open, qrSessionId, qrStatus, xhsAuthMode]);
 
 	const buildPayload = (): PlatformAccountFormPayload | null => {
 		if (!formData.platform) return null;
@@ -459,6 +573,138 @@ export function PlatformAccountForm({
 								)}
 							</div>
 						</>
+					) : isXiaohongshu ? (
+						<div className="space-y-3">
+							<div className="grid grid-cols-2 gap-1.5 rounded-lg border border-design-border bg-design-background p-1">
+								<button
+									type="button"
+									onClick={() => setXhsAuthMode("qrcode")}
+									className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+										xhsAuthMode === "qrcode"
+											? "bg-white text-brand-600 shadow-sm"
+											: "text-design-textSecondary hover:text-design-text"
+									}`}
+								>
+									<QrCode className="h-3.5 w-3.5" />
+									扫码登录
+								</button>
+								<button
+									type="button"
+									onClick={() => setXhsAuthMode("cookie")}
+									className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+										xhsAuthMode === "cookie"
+											? "bg-white text-brand-600 shadow-sm"
+											: "text-design-textSecondary hover:text-design-text"
+									}`}
+								>
+									<KeyRound className="h-3.5 w-3.5" />
+									手动 Cookie
+								</button>
+							</div>
+
+							{xhsAuthMode === "qrcode" ? (
+								<div className="rounded-lg border border-design-border bg-design-background p-4">
+									<div className="flex flex-col items-center gap-3 text-center">
+										{qrImageDataUrl ? (
+											<div className="relative rounded-xl border border-design-border bg-white p-2.5">
+												<img
+													src={qrImageDataUrl}
+													alt="小红书扫码登录二维码"
+													className={`h-48 w-48 ${qrStatus === "expired" ? "opacity-30" : ""}`}
+												/>
+												{qrStatus === "confirmed" ? (
+													<div className="absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-white/90 text-emerald-600">
+														<CheckCircle2 className="h-10 w-10" />
+														<span className="mt-1.5 text-[13px] font-semibold">扫码登录成功</span>
+													</div>
+												) : null}
+											</div>
+										) : (
+											<div className="flex h-48 w-48 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-design-border bg-white px-4 text-center">
+												<QrCode className="h-8 w-8 text-design-neutral" />
+												<span className="text-[12px] text-design-textSecondary">
+													点击下方按钮生成小红书登录二维码
+												</span>
+											</div>
+										)}
+
+										{qrAccountInfo && qrStatus === "confirmed" ? (
+											<div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[12px] text-emerald-700">
+												{qrAccountInfo.avatar ? (
+													<img src={qrAccountInfo.avatar} alt="" className="h-5 w-5 rounded-full object-cover" referrerPolicy="no-referrer" />
+												) : null}
+												<span>已获取「{qrAccountInfo.name}」登录凭证，请点击下方保存</span>
+											</div>
+										) : qrMessage ? (
+											<p
+												className={`text-[12px] ${
+													qrStatus === "error" || qrStatus === "expired"
+														? "text-rose-600"
+														: qrStatus === "scanned"
+															? "text-brand-600 font-medium"
+															: "text-design-textSecondary"
+												}`}
+											>
+												{qrMessage}
+											</p>
+										) : null}
+
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => void handleGenerateXhsQr()}
+											disabled={qrLoading || readOnly}
+											className="gap-1.5 bg-white"
+										>
+											{qrLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+											{qrImageDataUrl ? "刷新二维码" : "生成登录二维码"}
+										</Button>
+
+										<p className="text-[11px] leading-5 text-design-neutral">
+											小红书网页端单端互斥：扫码登录后请勿在其他浏览器重复登录同一账号的网页版，否则此处登录态会被踢出。
+										</p>
+									</div>
+								</div>
+							) : (
+								<div className="space-y-2">
+									<div className="flex items-center justify-between">
+										<Label htmlFor="authToken">小红书 Cookie / JSON 凭证</Label>
+										<button
+											type="button"
+											onClick={() => setShowAuthToken((prev) => !prev)}
+											className="flex items-center gap-1 text-[12px] text-design-neutral hover:text-design-textSecondary"
+										>
+											{showAuthToken ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+											{showAuthToken ? "隐藏" : "显示"}
+										</button>
+									</div>
+									{showAuthToken ? (
+										<Textarea
+											id="authToken"
+											value={formData.authToken}
+											onChange={(event) => setFormData((prev) => ({ ...prev, authToken: event.target.value }))}
+											placeholder="a1=...; web_session=...;（或粘贴扫码生成的 JSON 凭证）"
+											className="min-h-[100px] font-mono text-[13px] leading-5"
+											disabled={readOnly}
+										/>
+									) : (
+										<Input
+											id="authToken"
+											type="password"
+											value={formData.authToken}
+											onChange={(event) => setFormData((prev) => ({ ...prev, authToken: event.target.value }))}
+											placeholder="a1=...; web_session=..."
+											className="font-mono text-[13px]"
+											disabled={readOnly}
+										/>
+									)}
+									<p className="text-[12px] text-design-textSecondary">
+										从 creator.xiaohongshu.com 或 xiaohongshu.com 浏览器 DevTools 复制包含 a1 和 web_session 的 Cookie。
+									</p>
+								</div>
+							)}
+						</div>
 					) : (
 						<div className="space-y-2">
 							<div className="flex items-center justify-between">

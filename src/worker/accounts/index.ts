@@ -38,5 +38,6 @@ import "./cnblogs";
 import "./segmentfault";
 import "./cto51";
 import "./website";
+import "./xiaohongshu";
 
 export type { JuejinUserInfo, ZhihuUserInfo, WechatUserInfo, CSDNUserInfo } from "@/worker/accounts/abstract";

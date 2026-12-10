@@ -19,6 +19,7 @@ export const PLATFORM_CHART_COLORS: Record<PublishablePlatformType, string> = {
 	segmentfault: "#14b8a6",
 	"51cto": "#06b6d4",
 	website: "#f97316",
+	xiaohongshu: "#f43f5e",
 };
 
 export const MAX_VALID_PUBLICATION_DURATION_MS = 2 * 60 * 60 * 1000;

@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE TABLE IF NOT EXISTS platform_accounts (
 	id TEXT PRIMARY KEY,
-	platform TEXT NOT NULL, -- juejin, zhihu, wechat, csdn, cnblogs, segmentfault
+	platform TEXT NOT NULL, -- juejin, zhihu, wechat, wechat_v2, csdn, cnblogs, segmentfault, 51cto, website, xiaohongshu
 	userId TEXT,
 	userName TEXT,
 	avatar TEXT,

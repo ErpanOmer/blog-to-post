@@ -53,6 +53,12 @@ class WebsiteAdapter implements PlatformAdapter {
 	}
 }
 
+class XiaohongshuAdapter implements PlatformAdapter {
+	adapt(content: string) {
+		return content;
+	}
+}
+
 export function getPlatformAdapter(platform: PlatformType): PlatformAdapter {
 	switch (platform) {
 		case "juejin":
@@ -73,6 +79,8 @@ export function getPlatformAdapter(platform: PlatformType): PlatformAdapter {
 			return new Cto51Adapter();
 		case "website":
 			return new WebsiteAdapter();
+		case "xiaohongshu":
+			return new XiaohongshuAdapter();
 		default:
 			throw new Error(`Unsupported platform: ${platform}`);
 	}

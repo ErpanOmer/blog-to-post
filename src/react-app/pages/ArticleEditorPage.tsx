@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Loader2, Rocket, Save, Settings2, Sparkles } from "lucide-react";
+import { ArrowLeft, Layers, Loader2, Rocket, Save, Settings2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ArticleEditor } from "@/react-app/components/ArticleEditor";
 import { ArticleAISettingsDialog } from "@/react-app/components/ArticleAISettingsDialog";
 import { GenerationPanel } from "@/react-app/components/GenerationPanel";
 import { TitleGenerator } from "@/react-app/components/TitleGenerator";
+import { XiaohongshuCardStudioDialog } from "@/react-app/features/xiaohongshu/XiaohongshuCardStudioDialog";
 import type { Article } from "@/react-app/types";
 
 interface ArticleEditorPageProps {
@@ -38,6 +39,7 @@ export function ArticleEditorPage({
   const hasTitle = Boolean(draft?.title?.trim());
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showAISettings, setShowAISettings] = useState(false);
+  const [showXhsStudio, setShowXhsStudio] = useState(false);
   const editorDisabled = isGenerating || isSaving;
 
   // 保护机制：如果用户试图关闭页面或刷新，给出浏览器原生提示
@@ -94,6 +96,19 @@ export function ArticleEditorPage({
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowXhsStudio(true)}
+              disabled={editorDisabled || !isDraftSaveable}
+              title={!isDraftSaveable ? "请先填写标题或正文" : "生成小红书 3:4 图文卡片"}
+              type="button"
+              className="gap-1.5"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">小红书卡片</span>
+            </Button>
+
             <Button
               variant="outline"
               size="sm"
@@ -160,6 +175,15 @@ export function ArticleEditorPage({
         onConfirm={handleConfirmExit}
       />
       <ArticleAISettingsDialog open={showAISettings} onOpenChange={setShowAISettings} />
+      <XiaohongshuCardStudioDialog
+        open={showXhsStudio}
+        onOpenChange={setShowXhsStudio}
+        article={draft}
+        onEnsureSaved={async () => {
+          const saved = await onSave();
+          return saved ?? draft;
+        }}
+      />
     </div>
   );
 }

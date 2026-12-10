@@ -95,6 +95,10 @@ export interface AccountService {
     // Optional publish trace hooks for observability
     setPublishTraceLogger?(logger?: PublishTraceLogger): void;
     clearPublishTraceLogger?(): void;
+
+    // Optional hint for single-shot platforms (e.g. Xiaohongshu) to distinguish
+    // private draft creation from full publish without creating duplicate posts.
+    setDraftOnlyMode?(draftOnly: boolean): void;
 }
 
 export type AccountServiceConstructor = new (authToken: string, env?: Env) => AccountService;
